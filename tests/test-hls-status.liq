@@ -48,12 +48,12 @@ hls_local_file_names :=
 hls_local_last_update_at := time()
 
 let now = time()
-let cleanup_error = ref("listing_failed")
+let cleanup_error = ref("worker_failed")
 let cleanup_worker = {error = cleanup_error}
 let oldest_worker = mirror_worker("upload_failed", 1, 0, now - 5.0)
 let newest_worker = mirror_worker("", 2, 1, now)
 hls_mirror_health_tick(newest_worker, [oldest_worker], cleanup_worker)
-assert(hls_mirror_error() == "listing_failed")
+assert(hls_mirror_error() == "worker_failed")
 assert(hls_mirror_pending() == {segments = 3, playlists = 1})
 assert(hls_mirror_last_published_at() == oldest_worker.published_at())
 

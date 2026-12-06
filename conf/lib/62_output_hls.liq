@@ -35,7 +35,7 @@ let hls_mirror_pending = ref({segments = 0, playlists = 0})
 # Allow at least four segment intervals for scheduling and upload jitter.
 let hls_stale_after_seconds = max(15.0, HLS_SEGMENT_DURATION * 4.0)
 
-let hls_mirror_cleanup_interval = 30.0
+let hls_mirror_cleanup_interval = 300.0
 let hls_mirror_retry_delay_initial = 1.0
 let hls_mirror_retry_delay_max = 30.0
 
@@ -602,7 +602,11 @@ end
 
 # Local overhead protects lagging clients per RFC 8216 section 6.2.2.
 # List first so concurrent uploads cannot become deletion candidates.
-def hls_mirror_cleanup_pass(variant_workers, on_error) =
+# Failures only leave old segments until the next pass: log, not health.
+def hls_mirror_cleanup_pass(variant_workers) =
+  def on_error(_, reason) =
+    hls_log(3, reason)
+  end
   if
     hls_variants_published(variant_workers)
   then
@@ -914,8 +918,7 @@ def output_hls_stream(audio_source) =
         hls_mirror_cleanup_interval,
         hls_create_mirror_worker(
           "mirror cleanup",
-          fun (on_error) ->
-            hls_mirror_cleanup_pass(hls_variant_workers, on_error)
+          fun (_) -> hls_mirror_cleanup_pass(hls_variant_workers)
         )
       )
 
