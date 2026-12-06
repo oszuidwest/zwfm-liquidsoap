@@ -282,7 +282,7 @@ fake_now := fake_now() + 0.5
 short.run()
 assert(short_calls() == 2)
 
-# Cleanup failures (unresolvable test endpoint) are logged, not health errors.
+# Cleanup failures (unresolvable test endpoint) are not health errors.
 let cleanup =
   hls_create_mirror_worker(
     "mirror cleanup",
