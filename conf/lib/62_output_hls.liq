@@ -603,10 +603,8 @@ end
 # Local overhead protects lagging clients per RFC 8216 section 6.2.2.
 # List first so concurrent uploads cannot become deletion candidates.
 # Failures only leave old segments until the next pass: log, not health.
-def hls_mirror_cleanup_pass(variant_workers) =
-  def on_error(_, reason) =
-    hls_log(3, reason)
-  end
+def hls_mirror_cleanup_pass(variant_workers, _) =
+  let on_error = fun (_, reason) -> hls_log(3, reason)
   if
     hls_variants_published(variant_workers)
   then
@@ -918,7 +916,8 @@ def output_hls_stream(audio_source) =
         hls_mirror_cleanup_interval,
         hls_create_mirror_worker(
           "mirror cleanup",
-          fun (_) -> hls_mirror_cleanup_pass(hls_variant_workers)
+          fun (on_error) ->
+            hls_mirror_cleanup_pass(hls_variant_workers, on_error)
         )
       )
 

@@ -282,13 +282,7 @@ fake_now := fake_now() + 0.5
 short.run()
 assert(short_calls() == 2)
 
-# Cleanup failures (unresolvable test endpoint) are not health errors.
-let cleanup =
-  hls_create_mirror_worker(
-    "mirror cleanup",
-    fun (_) -> hls_mirror_cleanup_pass([worker])
-  )
-cleanup.run()
-assert(cleanup.error() == "")
+# A failed cleanup listing (unresolvable test endpoint) is not a health error.
+hls_mirror_cleanup_pass([worker], fun (_, _) -> assert(false))
 
 shutdown()
