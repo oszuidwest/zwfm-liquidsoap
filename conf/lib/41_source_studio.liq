@@ -78,6 +78,11 @@ def studio_levels_dbfs(connected, levels) =
   }
 end
 
+# FFmpeg's default MPEG-TS probe queues seconds of live audio after every
+# (re)connect; playback starts before buffer() trims that backlog.
+let studio_srt_content_type =
+  "application/ffmpeg;format=mpegts,probesize=50000,analyzeduration=200000"
+
 # Returns a fallible buffered source; output factories make it safe.
 def create_studio_input(~id, ~port) =
   # Require encryption at the SRT listener.
@@ -89,7 +94,8 @@ def create_studio_input(~id, ~port) =
       max=10.0,
       streamid=id,
       enforced_encryption=true,
-      passphrase=SRT_PASSPHRASE
+      passphrase=SRT_PASSPHRASE,
+      content_type=studio_srt_content_type
     )
 
   # Log connection transitions.
@@ -155,6 +161,21 @@ def create_studio_input(~id, ~port) =
       switched
     )
   output.dummy(id="drain_#{id}", fallible=true, register_telnet=false, buffered)
+
+  # A final partial frame can arrive after the buffer empties and would play
+  # ahead of the next session's audio.
+  studio.on_connect(
+    synchronous=true,
+    fun () ->
+      begin
+        let residual = seconds_of_main(buffered.buffer_length())
+        if
+          residual <= settings.frame.duration()
+        then
+          ignore(buffered.seek(residual))
+        end
+      end
+  )
 
   # Reused by GET /status and the local server command.
   def status() =
