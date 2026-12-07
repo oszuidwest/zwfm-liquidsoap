@@ -1,4 +1,6 @@
 # Load studio health with minimal configuration.
+# Coarse frames keep the closed-loop drift simulation fast.
+settings.frame.duration := 0.1
 let SRT_PASSPHRASE = "test-passphrase"
 let SILENCE_SWITCH_SECONDS = 15.0
 let AUDIO_VALID_SECONDS = 15.0
@@ -74,5 +76,38 @@ assert_health(
   "ok",
   null
 )
+
+def simulate_drift(drift, seconds) =
+  let controller = studio_drift_controller(target=1.0)
+  let dt = settings.frame.duration()
+  let level = ref(1.2)
+  let lowest = ref(1.2)
+  def step(_) =
+    controller.update(level())
+    level := level() + dt * (1.0 + drift) - dt / controller.ratio()
+    lowest := min(lowest(), level())
+  end
+  list.iter(step, list.init(int_of_float(seconds / dt), fun (i) -> i))
+  (level(), controller.correction_ppm(), lowest())
+end
+def assert_settles(drift_ppm) =
+  let (level, correction_ppm, lowest) =
+    simulate_drift(drift_ppm / 1000000.0, 3000.0)
+  assert(abs(level - 1.0) < 0.002)
+  assert(abs(correction_ppm - drift_ppm) < 2.0)
+
+  # Slewing at the bound does not wind up the integral.
+  assert(lowest > 0.99)
+end
+assert_settles(208.0)
+assert_settles(-16.0)
+assert_settles(0.0)
+
+let (_, saturated_ppm, _) = simulate_drift(0.002, 60.0)
+assert(saturated_ppm == studio_drift_max_ratio * 1000000.0)
+
+let at_target = studio_drift_controller(target=1.0)
+at_target.update(1.0)
+assert(at_target.ratio() != 1.0)
 
 shutdown()

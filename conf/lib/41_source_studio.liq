@@ -3,6 +3,17 @@
 # GET /status providers, registered once per studio input.
 let studio_input_status_providers = ref([])
 
+let studio_buffer_seconds = 1.0
+
+# input.srt runs on the sender's clock and buffer() does not absorb drift
+# against ours, so playback is resampled. 500 ppm keeps the pitch change under
+# one cent.
+let studio_drift_max_ratio = 0.0005
+
+# The fill level jitters by tens of milliseconds, so the controller filters it
+# and reacts slowly.
+let studio_drift_time_constant = 100.0
+
 # Clamp digital silence so status JSON stays finite.
 let studio_level_window_seconds = 0.5
 let studio_level_floor_dbfs = -120.0
@@ -78,6 +89,42 @@ def studio_levels_dbfs(connected, levels) =
   }
 end
 
+# PI controller on the buffer fill level. Kp = 2/tau and Ki = 1/tau^2 damp the
+# loop critically without the level filter.
+def studio_drift_controller(~target) =
+  let tau = studio_drift_time_constant
+  let dt = settings.frame.duration()
+  let filtered = ref(target)
+  let integral = ref(0.0)
+  let correction = ref(0.0)
+
+  def update(level) =
+    filtered := filtered() + (level - filtered()) * dt * 10.0 / tau
+    let deviation = filtered() - target
+    let bound = studio_drift_max_ratio
+    let wanted = 2.0 * deviation / tau + integral() / (tau * tau)
+
+    # Integrate only while unclamped or unwinding, so a long slew at the limit
+    # does not overshoot.
+    if
+      abs(wanted) < bound or wanted * deviation < 0.0
+    then
+      integral := integral() + deviation * dt
+    end
+    correction := max(-bound, min(bound, wanted))
+  end
+
+  def ratio() =
+    let stretch_ratio = 1.0 - correction()
+
+    # stretch bypasses its resampler at exactly 1.0, which clicks when
+    # resampling resumes.
+    if stretch_ratio == 1.0 then 1.0 + 1e-12 else stretch_ratio end
+  end
+
+  {update = update, ratio = ratio, correction_ppm = {correction() * 1000000.0}}
+end
+
 # FFmpeg's default MPEG-TS probe queues seconds of live audio after every
 # (re)connect; playback starts before buffer() trims that backlog.
 let studio_srt_content_type =
@@ -145,10 +192,31 @@ def create_studio_input(~id, ~port) =
       ]
     )
 
+  let buffered =
+    buffer(
+      id="buffered_#{id}",
+      buffer=studio_buffer_seconds,
+      max=1.25,
+      switched
+    )
+  let drift = studio_drift_controller(target=studio_buffer_seconds)
+  let corrected = stretch(id="drift_#{id}", ratio=drift.ratio, buffered)
+
+  # stretch also reads the ratio for remaining-duration queries, so the
+  # controller advances here, once per frame.
+  corrected.on_frame(
+    synchronous=true,
+    fun () -> drift.update(seconds_of_main(buffered.buffer_length()))
+  )
+
   # Drain into the shared clock so a disconnected standby input's buffer expires
   # and fallback stops treating it as ready.
-  let buffered = buffer(id="buffered_#{id}", max=1.25, switched)
-  output.dummy(id="drain_#{id}", fallible=true, register_telnet=false, buffered)
+  output.dummy(
+    id="drain_#{id}",
+    fallible=true,
+    register_telnet=false,
+    corrected
+  )
 
   # A final partial frame can arrive after the buffer empties and would play
   # ahead of the next session's audio.
@@ -209,12 +277,16 @@ def create_studio_input(~id, ~port) =
 
   # Surface buffer readiness for clock-drift diagnostics.
   server.register(
-    description="Show readiness and buffered seconds for #{id}",
+    description="Show readiness, buffered seconds and drift correction for #{
+      id
+    }",
     "#{id}.buffer",
     fun (_) ->
       "ready=#{source.is_ready(buffered)}, buffer=#{
         seconds_of_main(buffered.buffer_length())
-      }s"
+      }s, drift_correction=#{
+        float.truncate(digits=1, drift.correction_ppm())
+      }ppm"
   )
 
   server.register(
@@ -252,5 +324,5 @@ def create_studio_input(~id, ~port) =
         end
       end
   )
-  buffered
+  corrected
 end
