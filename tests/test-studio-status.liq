@@ -77,31 +77,34 @@ assert_health(
   null
 )
 
-def simulate_drift(drift, seconds) =
+def simulate_drift(drift, seconds, ~start=1.2) =
   let controller = studio_drift_controller(target=1.0)
   let dt = settings.frame.duration()
-  let level = ref(1.2)
-  let lowest = ref(1.2)
+  let level = ref(start)
+  let overshoot = ref(0.0)
   def step(_) =
     controller.update(level())
     level := level() + dt * (1.0 + drift) - dt / controller.ratio()
-    lowest := min(lowest(), level())
+    overshoot :=
+      max(overshoot(), (1.0 - level()) * (start - 1.0) / abs(start - 1.0))
   end
   list.iter(step, list.init(int_of_float(seconds / dt), fun (i) -> i))
-  (level(), controller.correction_ppm(), lowest())
+  (level(), controller.correction_ppm(), overshoot())
 end
-def assert_settles(drift_ppm) =
-  let (level, correction_ppm, lowest) =
-    simulate_drift(drift_ppm / 1000000.0, 3000.0)
+def assert_settles(drift_ppm, ~start=1.2) =
+  let (level, correction_ppm, overshoot) =
+    simulate_drift(drift_ppm / 1000000.0, 3000.0, start=start)
   assert(abs(level - 1.0) < 0.002)
   assert(abs(correction_ppm - drift_ppm) < 2.0)
 
   # Slewing at the bound does not wind up the integral.
-  assert(lowest > 0.99)
+  assert(overshoot < 0.01)
 end
 assert_settles(208.0)
 assert_settles(-16.0)
 assert_settles(0.0)
+assert_settles(-208.0, start=0.7)
+assert_settles(16.0, start=0.7)
 
 let (_, saturated_ppm, _) = simulate_drift(0.002, 60.0)
 assert(saturated_ppm == studio_drift_max_ratio * 1000000.0)
