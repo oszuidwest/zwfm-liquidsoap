@@ -766,7 +766,6 @@ def output_hls_stream(audio_source) =
       then
         hls_remove_stale_local_files()
 
-        # Omit persist_at: a state-write failure during detach can stop the process.
         let hls_output =
           output.file.hls(
             id="hls",
