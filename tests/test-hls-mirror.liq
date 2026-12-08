@@ -9,6 +9,7 @@ let HLS_BITRATE_MID = 96
 let HLS_BITRATE_HIGH = 192
 let HLS_SEGMENT_DURATION = 4.0
 let HLS_SEGMENTS = 10
+
 let HLS_SEGMENTS_OVERHEAD = 5
 
 %include "../conf/lib/62_output_hls.liq"
@@ -90,15 +91,14 @@ end
 
 assert(hls_publication_timeout == 4.0)
 assert(hls_publication_retry_delay_max == 4.0)
-assert(hls_newest_segment_time([]) == null)
-assert(hls_newest_segment_time(["legacy.ts"]) == null)
-assert(hls_newest_segment_time([a, b]) == 1004.0)
+assert(hls_segment_time("legacy.ts") == null)
+assert(hls_segment_time(b) == 1004.0)
 
 # Segment filenames encode generation time in seconds.
 let before_name = float_of_int(int_of_float(time()))
 let generated_time =
-  hls_newest_segment_time(
-    [hls_segment_name({stream_name = "aac_96", position = 7, extname = "ts"})]
+  hls_segment_time(
+    hls_segment_name({stream_name = "aac_96", position = 7, extname = "ts"})
   )
 assert(null.defined(generated_time))
 assert(null.get(generated_time) >= before_name)
@@ -195,7 +195,6 @@ for _ = 1 to 20 do
 end
 assert(list.length(calls()) == 21)
 assert(outage.synced_playlist() == previous)
-assert(outage.desired_segments() == [b, c])
 assert(outage.published_at() == 1000.0)
 assert(outage.expired_segments() == 0)
 ignore(write_playlist([d]))
@@ -282,7 +281,32 @@ fake_now := fake_now() + 0.5
 short.run()
 assert(short_calls() == 2)
 
-# A failed cleanup listing (unresolvable test endpoint) is not a health error.
-hls_mirror_cleanup_pass([worker], fun (_, _) -> assert(false))
+# Segments go to UTC hour folders; playlists point there.
+assert(
+  hls_remote_playlist("#EXTINF:4.0,\r\naac_96_1796749292_1.ts\r\n") ==
+    "#EXTINF:4.0,\r\n2026120817/aac_96_1796749292_1.ts\r\n"
+)
+
+# Cleanup keeps the current and previous hour and deletes each older folder
+# once, at most 24 back.
+let deleted = ref([])
+def cleanup(now) =
+  deleted := []
+  hls_mirror_cleanup_pass(
+    now,
+    fun (name) ->
+      begin
+        deleted := [...deleted(), name]
+        true
+      end
+  )
+end
+cleanup(1796749292.0)
+assert(list.length(deleted()) == 24)
+assert(list.last(deleted()) == "2026120815/")
+cleanup(1796749292.0)
+assert(deleted() == [])
+cleanup(1796752892.0)
+assert(deleted() == ["2026120816/"])
 
 shutdown()

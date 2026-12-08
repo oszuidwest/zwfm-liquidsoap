@@ -15,9 +15,6 @@ let hls_endpoint_without_scheme =
 let hls_endpoint_host =
   r/\/+$/.replace(fun (_) -> "", hls_endpoint_without_scheme)
 
-let hls_remote_dir_url =
-  "https://#{hls_endpoint_host}/#{HLS_BUNNY_STORAGE_ZONE}/#{STATION_ID}/"
-
 # Store stable API codes per component; log full failure details.
 let hls_local_error = ref("")
 let hls_mirror_error = ref("")
@@ -85,7 +82,9 @@ def hls_component_health(failure, age) =
 end
 
 def hls_remote_url(remote_name) =
-  "#{hls_remote_dir_url}#{remote_name}"
+  "https://#{hls_endpoint_host}/#{HLS_BUNNY_STORAGE_ZONE}/#{STATION_ID}/#{
+    remote_name
+  }"
 end
 
 def hls_is_success(status_code) =
@@ -98,6 +97,30 @@ end
 
 def hls_is_segment_name(name) =
   r/\.(aac|ts)$/.test(name)
+end
+
+# Read generation time from a segment name; unknown times stay null.
+def hls_segment_time(name) =
+  let match = r/_([0-9]+)_[0-9]+\.(aac|ts)$/.exec(name)
+  null.map(float_of_string, list.assoc.nullable(1, match))
+end
+
+# Bunny lists long-used directories slowly, so segments go to UTC hour folders.
+def hls_hour_folder(t) =
+  let t = time.utc(t)
+  def pad(n) =
+    string.of_int(digits=2, n)
+  end
+  "#{t.year}#{pad(t.month)}#{pad(t.day)}#{pad(t.hour)}"
+end
+
+def hls_remote_segment_name(name) =
+  null.map(fun (t) -> "#{hls_hour_folder(t)}/#{name}", hls_segment_time(name))
+    ?? name
+end
+
+def hls_remote_playlist(content) =
+  r/^[^#\r\n]+/gm.replace(hls_remote_segment_name, content)
 end
 
 def hls_is_sync_file_name(name) =
@@ -127,10 +150,6 @@ def hls_track_local_progress(change) =
   then
     hls_local_last_update_at := time()
   end
-end
-
-def hls_union(names, extra_names) =
-  list.fold(fun (acc, name) -> hls_add_unique(name, acc), names, extra_names)
 end
 
 def hls_put_data(remote_name, data, ~on_error) =
@@ -168,7 +187,7 @@ def hls_put_data(remote_name, data, ~on_error) =
 end
 
 def hls_put_file(local_path, ~on_error) =
-  let remote_name = path.basename(local_path)
+  let remote_name = hls_remote_segment_name(path.basename(local_path))
   if
     not file.exists(local_path)
   then
@@ -192,11 +211,12 @@ def hls_put_file(local_path, ~on_error) =
   end
 end
 
-def hls_delete_file(remote_name, ~on_error) =
+# A full hour folder took 11 s to delete in a test (2,700 files).
+def hls_delete_folder(remote_name) =
   try
     let response =
       http.delete(
-        timeout=10.0,
+        timeout=60.0,
         headers=hls_bunny_headers,
         hls_remote_url(remote_name)
       )
@@ -206,8 +226,8 @@ def hls_delete_file(remote_name, ~on_error) =
     then
       true
     else
-      on_error(
-        "delete_failed",
+      hls_log(
+        3,
         "HLS mirror delete failed for #{remote_name}: HTTP #{
           response.status_code
         } #{response.status_message}"
@@ -215,8 +235,8 @@ def hls_delete_file(remote_name, ~on_error) =
       false
     end
   catch err do
-    on_error(
-      "delete_failed",
+    hls_log(
+      3,
       "HLS mirror delete exception for #{remote_name}: #{err.kind}: #{
         err.message
       }"
@@ -330,59 +350,6 @@ def hls_playlist_segment_names(content) =
       end,
     r/\r?\n/.split(content)
   )
-end
-
-# Read generation time from the last segment name; unknown times stay null.
-def hls_newest_segment_time(segments) =
-  let match =
-    r/_([0-9]+)_[0-9]+\.(aac|ts)$/.exec(list.last(default="", segments))
-  null.map(float_of_string, list.assoc.nullable(1, match))
-end
-
-# An empty result prevents cleanup after a listing failure.
-def hls_remote_segments(~on_error) =
-  try
-    let response =
-      http.get(timeout=10.0, headers=hls_bunny_headers, hls_remote_dir_url)
-
-    if
-      hls_is_success(response.status_code)
-    then
-      let json.parse (remote_entries :
-        [{"ObjectName" as object_name: string}]
-      ) = response
-      let names =
-        list.map(
-          fun ({object_name}) -> path.basename(object_name),
-          remote_entries
-        )
-      list.filter(hls_is_segment_name, names)
-    elsif
-      response.status_code == 404
-    then
-      log(
-        label="hls",
-        "Bunny HLS prefix #{STATION_ID}/ does not exist yet; local files will \
-         create it",
-        level=3
-      )
-      []
-    else
-      on_error(
-        "listing_failed",
-        "HLS mirror listing failed: HTTP #{response.status_code} #{
-          response.status_message
-        }"
-      )
-      []
-    end
-  catch err do
-    on_error(
-      "listing_failed",
-      "HLS mirror listing exception: #{err.kind}: #{err.message}"
-    )
-    []
-  end
 end
 
 # Retry failures with bounded exponential backoff.
@@ -570,12 +537,16 @@ def hls_create_playlist_worker(
         and attempt(
           snapshot.name,
           fun (on_error) ->
-            put_data(snapshot.name, snapshot.content, on_error=on_error),
+            put_data(
+              snapshot.name,
+              hls_remote_playlist(snapshot.content),
+              on_error=on_error
+            ),
           on_error
         )
       then
         synced_playlist := snapshot.content
-        published_at := hls_newest_segment_time(required)
+        published_at := hls_segment_time(list.last(default="", required))
       end
     end
   end
@@ -588,7 +559,6 @@ def hls_create_playlist_worker(
     pass
   ).{
     synced_playlist = synced_playlist,
-    desired_segments = desired_segments,
     pending = pending,
     published_at = published_at,
     recovered_uploads = recovered_uploads,
@@ -600,35 +570,6 @@ def hls_variants_published(variant_workers) =
   list.for_all(fun (worker) -> worker.synced_playlist() != "", variant_workers)
 end
 
-# Local overhead protects lagging clients per RFC 8216 section 6.2.2.
-# List first so concurrent uploads cannot become deletion candidates.
-# Failures only leave old segments until the next pass: log, not health.
-def hls_mirror_cleanup_pass(variant_workers, _) =
-  let on_error = fun (_, reason) -> hls_log(3, reason)
-  if
-    hls_variants_published(variant_workers)
-  then
-    let remote_segments = hls_remote_segments(on_error=on_error)
-    let protected =
-      list.fold(
-        fun (protected, worker) ->
-          hls_union(
-            hls_union(protected, worker.desired_segments()),
-            hls_playlist_segment_names(worker.synced_playlist())
-          ),
-        hls_local_file_names(),
-        variant_workers
-      )
-    ignore(
-      list.for_all(
-        fun (name) ->
-          list.mem(name, protected) or hls_delete_file(name, on_error=on_error),
-        remote_segments
-      )
-    )
-  end
-end
-
 # Null until every timestamp is known; otherwise the oldest.
 def hls_oldest(stamps) =
   if
@@ -638,6 +579,26 @@ def hls_oldest(stamps) =
   else
     null
   end
+end
+
+# The hour after the last deleted folder.
+let hls_mirror_cleaned_hour = ref(0)
+
+# Delete hour folders without listing, which is slow on Bunny. The current and
+# previous UTC hour stay: for moving playlists with a window well under 30 min
+# that covers RFC 8216 section 6.2.2. 404 counts as deleted. Failures only
+# leave old folders: log, not health.
+def hls_mirror_cleanup_pass(now, delete) =
+  let cutoff = int_of_float(now / 3600.0) - 1
+  def rec clean(h) =
+    if
+      h < cutoff and delete("#{hls_hour_folder(float_of_int(h * 3600))}/")
+    then
+      hls_mirror_cleaned_hour := h + 1
+      clean(h + 1)
+    end
+  end
+  clean(max(hls_mirror_cleaned_hour(), cutoff - 24))
 end
 
 def hls_mirror_health_tick(main_worker, variant_workers, cleanup_worker) =
@@ -916,8 +877,7 @@ def output_hls_stream(audio_source) =
         hls_mirror_cleanup_interval,
         hls_create_mirror_worker(
           "mirror cleanup",
-          fun (on_error) ->
-            hls_mirror_cleanup_pass(hls_variant_workers, on_error)
+          fun (_) -> hls_mirror_cleanup_pass(time(), hls_delete_folder)
         )
       )
 
