@@ -212,11 +212,12 @@ def hls_put_file(local_path, ~on_error) =
   end
 end
 
+# A full hour folder took 11 s to delete in a test (2,700 files).
 def hls_delete_file(remote_name, ~on_error) =
   try
     let response =
       http.delete(
-        timeout=10.0,
+        timeout=60.0,
         headers=hls_bunny_headers,
         hls_remote_url(remote_name)
       )
