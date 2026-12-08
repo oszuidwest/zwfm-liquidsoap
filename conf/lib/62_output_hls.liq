@@ -585,7 +585,7 @@ end
 let hls_mirror_cleaned_hour = ref(0)
 
 # Delete hour folders without listing, which is slow on Bunny. The current and
-# previous UTC hour stay: for moving playlists with a window well under an hour
+# previous UTC hour stay: for moving playlists with a window well under 30 min
 # that covers RFC 8216 section 6.2.2. 404 counts as deleted. Failures only
 # leave old folders: log, not health.
 def hls_mirror_cleanup_pass(now, delete) =
