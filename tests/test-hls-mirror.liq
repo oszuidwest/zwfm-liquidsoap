@@ -282,7 +282,39 @@ fake_now := fake_now() + 0.5
 short.run()
 assert(short_calls() == 2)
 
-# A failed cleanup listing (unresolvable test endpoint) is not a health error.
-hls_mirror_cleanup_pass([worker], fun (_, _) -> assert(false))
+# Segments go to UTC hour folders; playlists point there.
+assert(
+  hls_remote_playlist("#EXTINF:4.0,\r\naac_96_1796749292_1.ts\r\n") ==
+    "#EXTINF:4.0,\r\n2026120817/aac_96_1796749292_1.ts\r\n"
+)
+
+# Cleanup deletes up to 24 hour folders before the oldest segment protected
+# in this and the previous pass.
+hls_local_file_names := ["aac_96.m3u8", "aac_96_1796749292_1.ts"]
+let published = ref("aac_96_1796745692_0.ts")
+let deleted = ref([])
+def cleanup() =
+  deleted := []
+  hls_mirror_cleanup_pass(
+    [{synced_playlist = published, desired_segments = fun () -> []}],
+    (),
+    delete=fun (name, ~on_error) ->
+      begin
+        ignore(on_error)
+        deleted := [...deleted(), name]
+        true
+      end
+  )
+end
+cleanup()
+assert(deleted() == [])
+cleanup()
+assert(list.length(deleted()) == 24)
+assert(list.last(deleted()) == "2026120815/")
+published := "aac_96_1796749292_1.ts"
+cleanup()
+assert(deleted() == [])
+cleanup()
+assert(deleted() == ["2026120816/"])
 
 shutdown()
