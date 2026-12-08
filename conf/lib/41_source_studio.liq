@@ -90,9 +90,6 @@ def create_studio_input(~id, ~port) =
     input.srt(
       id=id,
       port=port,
-      mode="listener",
-      max=10.0,
-      streamid=id,
       enforced_encryption=true,
       passphrase=SRT_PASSPHRASE,
       content_type=studio_srt_content_type
@@ -150,16 +147,7 @@ def create_studio_input(~id, ~port) =
 
   # Drain into the shared clock so a disconnected standby input's buffer expires
   # and fallback stops treating it as ready.
-  let buffered =
-    buffer(
-      id="buffered_#{id}",
-      buffer=1.0,
-      max=1.25,
-      fallible=true,
-      replay_metadata=false,
-      add_track_mark=false,
-      switched
-    )
+  let buffered = buffer(id="buffered_#{id}", max=1.25, switched)
   output.dummy(id="drain_#{id}", fallible=true, register_telnet=false, buffered)
 
   # A final partial frame can arrive after the buffer empties and would play
