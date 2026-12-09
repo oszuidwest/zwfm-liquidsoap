@@ -10,10 +10,6 @@ let studio_buffer_seconds = 1.0
 # one cent.
 let studio_drift_max_ratio = 0.0005
 
-# The fill level jitters by tens of milliseconds, so the controller filters it
-# and reacts slowly.
-let studio_drift_time_constant = 100.0
-
 # Clamp digital silence so status JSON stays finite.
 let studio_level_window_seconds = 0.5
 let studio_level_floor_dbfs = -120.0
@@ -90,10 +86,13 @@ def studio_levels_dbfs(connected, levels) =
 end
 
 # PI controller on the buffer fill level. Kp = 2/tau and Ki = 1/tau^2 damp the
-# loop critically without the level filter.
+# loop critically without the tau/10 level filter.
 def studio_drift_controller(~target) =
-  let tau = studio_drift_time_constant
+  # The fill level jitters by tens of milliseconds, so the controller filters
+  # it and reacts slowly.
+  let tau = 100.0
   let dt = settings.frame.duration()
+  let bound = studio_drift_max_ratio
   let filtered = ref(target)
   let integral = ref(0.0)
   let correction = ref(0.0)
@@ -101,16 +100,11 @@ def studio_drift_controller(~target) =
   def update(level) =
     filtered := filtered() + (level - filtered()) * dt * 10.0 / tau
     let deviation = filtered() - target
-    let bound = studio_drift_max_ratio
     let wanted = 2.0 * deviation / tau + integral() / (tau * tau)
 
-    # Integrate only while unclamped or unwinding, so a long slew at the limit
-    # does not overshoot.
-    if
-      abs(wanted) < bound or wanted * deviation < 0.0
-    then
-      integral := integral() + deviation * dt
-    end
+    # Integrate only while unclamped, so a long slew at the limit does not
+    # overshoot.
+    if abs(wanted) < bound then integral := integral() + deviation * dt end
     correction := max(-bound, min(bound, wanted))
   end
 
@@ -196,7 +190,7 @@ def create_studio_input(~id, ~port) =
     buffer(
       id="buffered_#{id}",
       buffer=studio_buffer_seconds,
-      max=1.25,
+      max=studio_buffer_seconds + 0.25,
       switched
     )
   let drift = studio_drift_controller(target=studio_buffer_seconds)
@@ -264,6 +258,7 @@ def create_studio_input(~id, ~port) =
       status = health.status,
       error = health.error,
       buffer_seconds = seconds_of_main(buffered.buffer_length()),
+      drift_correction_ppm = float.truncate(digits=1, drift.correction_ppm()),
       audio =
         {
           rms_dbfs = studio_levels_dbfs(connected, rms_meter.rms()),
@@ -277,16 +272,14 @@ def create_studio_input(~id, ~port) =
 
   # Surface buffer readiness for clock-drift diagnostics.
   server.register(
-    description="Show readiness, buffered seconds and drift correction for #{
-      id
-    }",
+    description="Show readiness, buffer and drift correction for #{id}",
     "#{id}.buffer",
     fun (_) ->
-      "ready=#{source.is_ready(buffered)}, buffer=#{
-        seconds_of_main(buffered.buffer_length())
-      }s, drift_correction=#{
-        float.truncate(digits=1, drift.correction_ppm())
-      }ppm"
+      begin
+        let s = status()
+        "ready=#{source.is_ready(buffered)}, buffer=#{s.buffer_seconds}s, \
+         drift_correction=#{s.drift_correction_ppm}ppm"
+      end
   )
 
   server.register(

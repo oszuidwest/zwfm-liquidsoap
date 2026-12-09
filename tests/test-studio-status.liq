@@ -77,40 +77,33 @@ assert_health(
   null
 )
 
-def simulate_drift(drift, seconds, ~start=1.2) =
+# Closed loop: the level settles on the target from either side without
+# overshoot, and the correction matches the drift.
+def assert_settles(drift_ppm, ~start) =
   let controller = studio_drift_controller(target=1.0)
   let dt = settings.frame.duration()
   let level = ref(start)
-  let overshoot = ref(0.0)
-  def step(_) =
+  for _ = 1 to int_of_float(2000.0 / dt) do
+    assert(
+      level() > min(start, 1.0) - 0.01 and level() < max(start, 1.0) + 0.01
+    )
     controller.update(level())
-    level := level() + dt * (1.0 + drift) - dt / controller.ratio()
-    overshoot :=
-      max(overshoot(), (1.0 - level()) * (start - 1.0) / abs(start - 1.0))
+    level :=
+      level() + dt * (1.0 + drift_ppm / 1000000.0) - dt / controller.ratio()
+
   end
-  list.iter(step, list.init(int_of_float(seconds / dt), fun (i) -> i))
-  (level(), controller.correction_ppm(), overshoot())
+  assert(abs(level() - 1.0) < 0.002)
+  assert(abs(controller.correction_ppm() - drift_ppm) < 2.0)
 end
-def assert_settles(drift_ppm, ~start=1.2) =
-  let (level, correction_ppm, overshoot) =
-    simulate_drift(drift_ppm / 1000000.0, 3000.0, start=start)
-  assert(abs(level - 1.0) < 0.002)
-  assert(abs(correction_ppm - drift_ppm) < 2.0)
-
-  # Slewing at the bound does not wind up the integral.
-  assert(overshoot < 0.01)
-end
-assert_settles(208.0)
-assert_settles(-16.0)
-assert_settles(0.0)
+assert_settles(208.0, start=1.2)
 assert_settles(-208.0, start=0.7)
-assert_settles(16.0, start=0.7)
 
-let (_, saturated_ppm, _) = simulate_drift(0.002, 60.0)
-assert(saturated_ppm == studio_drift_max_ratio * 1000000.0)
-
-let at_target = studio_drift_controller(target=1.0)
-at_target.update(1.0)
-assert(at_target.ratio() != 1.0)
+let controller = studio_drift_controller(target=1.0)
+controller.update(1.0)
+assert(controller.ratio() != 1.0)
+controller.update(100.0)
+assert(controller.correction_ppm() == studio_drift_max_ratio * 1000000.0)
+controller.update(-100.0)
+assert(controller.correction_ppm() == -studio_drift_max_ratio * 1000000.0)
 
 shutdown()

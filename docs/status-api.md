@@ -29,6 +29,7 @@ The response code is `200` for `ok` and `degraded`, `503` for `down`, and `401` 
 | `status`                             | `down` (no caller connected), `degraded` (silent, reported only while silence detection is enabled), `starting` (buffer filling), or `ok` |
 | `error`                              | `disconnected`, `silent`, or `null`                                                             |
 | `buffer_seconds`                     | Buffered audio in seconds                                                                       |
+| `drift_correction_ppm`               | Playback rate correction for clock drift, at most ±500 ppm; positive when the sender runs fast  |
 | `audio.rms_dbfs`, `audio.peak_dbfs`  | `left` and `right` levels over the last 0.5 seconds in dBFS, clamped at -120 and `null` while disconnected |
 | `srt`                                | `connected` (`true` when at least one SRT caller is connected) and `connections[]` with `peer`, `latency_ms`, `receive_buffer_ms`, `rtt_ms`, `dropped_packets_total`, and `statistics_error` (`statistics_unavailable` when the SRT statistics failed; the metrics are then `null`) per caller |
 
