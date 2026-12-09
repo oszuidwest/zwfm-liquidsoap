@@ -37,6 +37,7 @@ let studio_b = create_studio_input(id="studio_b", port=SRT_PORT_SECONDARY)
 # Build radio source with fallback chain, force support, and server commands
 let radio =
   create_radio(
+    standby=studio_b,
     sources=[
       ("studio_a", studio_a),
       ("studio_b", studio_b),

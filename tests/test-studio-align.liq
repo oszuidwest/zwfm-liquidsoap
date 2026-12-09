@@ -27,4 +27,14 @@ def beat(t) =
   if sin(t * 2. * 3.14159265359 / 0.4) >= 0. then 0.75 else 0.25 end
 end
 assert(measure(a=beat, beat) == null)
+
+# B holds from A's last missing tick until a later window is aligned or 2 min.
+def hold(held, now, ~on_b=true, ~a_ready=true, ~aligned=-1) =
+  studio_hold(held, now=now, on_b=on_b, a_ready=a_ready, aligned=aligned)
+end
+assert(hold(10, 20, a_ready=false) == 20)
+assert(hold(10, 20, aligned=10) == 10)
+assert(hold(10, 20, aligned=11) == -1)
+assert(hold(10, 6009) == 10 and hold(10, 6010) == -1)
+assert(hold(10, 20, on_b=false, a_ready=false) == -1)
 shutdown()
