@@ -63,6 +63,15 @@ def studio_align_measure(pairs) =
   end
 end
 
+# After A comes back, B stays on air until a measurement window that starts
+# after A's return finds the two in line, for at most 2 minutes. Returns the
+# tick A was last missing while B was on air, or -1 when nothing is held.
+def studio_hold(held, ~now, ~on_b, ~a_ready, ~aligned) =
+  let done =
+    aligned > held or now - held >= int(120. / settings.frame.duration())
+  if not on_b then -1 elsif not a_ready then now else done ? -1 : held end
+end
+
 def align_studio_inputs(a, b, radio) =
   let tick = clock(radio.clock).ticks
 
@@ -70,6 +79,8 @@ def align_studio_inputs(a, b, radio) =
   a.drift.standby := {radio.is_ready() and radio.active_source() == "studio_b"}
   b.drift.standby := {radio.is_ready() and radio.active_source() == "studio_a"}
   let gap = ref(-1)
+  let aligned = ref(-1)
+  let moved = ref(-1)
 
   # Publish the tick and the immutable paired history in a single assignment.
   let history = ref((-2, []))
@@ -95,6 +106,19 @@ def align_studio_inputs(a, b, radio) =
       else
         []
       end
+
+    # Peeking can trim or move A, so a window counts only if nothing changed
+    # since it began. A recovery at a bound can step A without moving().
+    if a.drift.stepped() then moved := now end
+    let changed = max(max(gap(), moved()), max(a.changed(), b.changed()))
+    radio.held :=
+      studio_hold(
+        radio.held(),
+        now=now,
+        on_b=radio.active_source() == "studio_b",
+        a_ready=a.is_ready(),
+        aligned=aligned() > changed ? aligned() : -1
+      )
     history := (now, values)
   end
   radio.on_frame(synchronous=true, before=false, collect)
@@ -119,6 +143,11 @@ def align_studio_inputs(a, b, radio) =
         label="align",
         "on_air=#{radio.active_source()} measured_offset_s=#{lag}"
       )
+      if
+        null.defined(lag) and abs(null.get(lag)) < 0.002
+      then
+        aligned := first
+      end
       if
         null.defined(lag) and abs(null.get(lag)) >= 0.002
       then

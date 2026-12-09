@@ -97,6 +97,7 @@ def studio_drift_controller(~target) =
   let filtered = ref(target())
   let integral = ref(0.0)
   let correction = ref(0.0)
+  let stepped = ref(false)
   let standby = ref({false})
   let moving = {fst(destination()) != target()}
   let off_air = {getter.get(standby())}
@@ -125,6 +126,7 @@ def studio_drift_controller(~target) =
         max(current - max_step, min(current + max_step, wanted))
       end
     let step = next - current
+    stepped := step != 0.0
     target := next
     filtered := filtered() + step + (level - filtered()) * dt * 10.0 / tau
     let deviation = filtered() - next
@@ -156,7 +158,8 @@ def studio_drift_controller(~target) =
     shift = shift,
     standby = standby,
     target = {target()},
-    moving = moving
+    moving = moving,
+    stepped = {stepped()}
   }
 end
 

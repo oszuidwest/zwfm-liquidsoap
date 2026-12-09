@@ -69,11 +69,17 @@ end
 # Build the main radio source from a list of named sources in priority order
 # Creates fallback chain, switch with force support, and registers server commands
 # Returns the wired radio source
-def create_radio(~sources) =
-  # Build auto fallback chain from source priority order
-  let source_list = list.map(fun (item) -> snd(item), sources)
+def create_radio(~sources, ~standby) =
+  # Build auto fallback chain from source priority order. While held is 0 or
+  # more, an available standby input comes first.
+  let held = ref(-1)
+  let entries = list.map(fun ((_, src)) -> ({true}, src), sources)
   let auto_fallback =
-    fallback(id="auto_fallback", track_sensitive=false, source_list)
+    switch(
+      id="auto_fallback",
+      track_sensitive=false,
+      list.add(({held() >= 0}, standby), entries)
+    )
 
   # Build switch entries: one force predicate per source + auto fallback
   let forced_entries =
@@ -120,5 +126,5 @@ def create_radio(~sources) =
   # Expose runtime status and accept optional external now-playing updates.
   register_http_endpoints(radio, active_source, sources=sources)
 
-  radio.{active_source = active_source}
+  radio.{active_source = active_source, held = held}
 end
