@@ -1,4 +1,6 @@
 # Load studio health with minimal configuration.
+# Coarse frames keep the closed-loop drift simulation fast.
+settings.frame.duration := 0.1
 let SRT_PASSPHRASE = "test-passphrase"
 let SILENCE_SWITCH_SECONDS = 15.0
 let AUDIO_VALID_SECONDS = 15.0
@@ -74,5 +76,35 @@ assert_health(
   "ok",
   null
 )
+
+# Closed loop: the level settles on the target from either side without
+# overshoot, and the correction matches the drift.
+def assert_settles(drift_ppm, ~start) =
+  let controller = studio_drift_controller(target=1.0)
+  let dt = settings.frame.duration()
+  let level = ref(start)
+  for _ = 1 to int_of_float(2000.0 / dt) do
+    assert(
+      level() > min(start, 1.0) - 0.01 and level() < max(start, 1.0) + 0.01
+    )
+    controller.update(level())
+    level :=
+      level() + dt * (1.0 + drift_ppm / 1000000.0) - dt / controller.ratio()
+
+  end
+  assert(abs(level() - 1.0) < 0.002)
+  assert(abs(controller.correction_ppm() - drift_ppm) < 2.0)
+end
+assert_settles(208.0, start=1.2)
+assert_settles(-208.0, start=0.7)
+
+def controller_at(level) =
+  let controller = studio_drift_controller(target=1.0)
+  controller.update(level)
+  controller
+end
+assert(controller_at(-100.0).correction_ppm() == -500.0)
+assert(controller_at(1.0).ratio() != 1.0)
+assert(controller_at(100.0).correction_ppm() == 500.0)
 
 shutdown()

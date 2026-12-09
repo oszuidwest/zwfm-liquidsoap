@@ -52,6 +52,7 @@ studio_input_status_providers :=
         status = studio_a_status(),
         error = null,
         buffer_seconds = 1.03,
+        drift_correction_ppm = -16.2,
         audio =
           {
             rms_dbfs = {left = -18.4, right = -17.9},
