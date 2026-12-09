@@ -98,13 +98,13 @@ end
 assert_settles(208.0, start=1.2)
 assert_settles(-208.0, start=0.7)
 
-let controller = studio_drift_controller(target=1.0)
-controller.update(1.0)
-assert(controller.ratio() != 1.0)
-controller.update(100.0)
-assert(controller.correction_ppm() == studio_drift_max_ratio * 1000000.0)
-let low = studio_drift_controller(target=1.0)
-low.update(-100.0)
-assert(low.correction_ppm() == -studio_drift_max_ratio * 1000000.0)
+def controller_at(level) =
+  let controller = studio_drift_controller(target=1.0)
+  controller.update(level)
+  controller
+end
+assert(controller_at(-100.0).correction_ppm() == -500.0)
+assert(controller_at(1.0).ratio() != 1.0)
+assert(controller_at(100.0).correction_ppm() == 500.0)
 
 shutdown()

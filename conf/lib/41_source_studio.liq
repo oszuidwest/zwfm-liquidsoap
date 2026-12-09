@@ -5,11 +5,6 @@ let studio_input_status_providers = ref([])
 
 let studio_buffer_seconds = 1.0
 
-# input.srt runs on the sender's clock and buffer() does not absorb drift
-# against ours, so playback is resampled. 500 ppm keeps the pitch change under
-# one cent.
-let studio_drift_max_ratio = 0.0005
-
 # Clamp digital silence so status JSON stays finite.
 let studio_level_window_seconds = 0.5
 let studio_level_floor_dbfs = -120.0
@@ -92,7 +87,11 @@ def studio_drift_controller(~target) =
   # it and reacts slowly.
   let tau = 100.0
   let dt = settings.frame.duration()
-  let bound = studio_drift_max_ratio
+
+  # input.srt runs on the sender's clock and buffer() does not absorb drift
+  # against ours, so playback is resampled. 500 ppm keeps the pitch change
+  # under one cent.
+  let bound = 0.0005
   let filtered = ref(target)
   let integral = ref(0.0)
   let correction = ref(0.0)
@@ -194,14 +193,13 @@ def create_studio_input(~id, ~port) =
       switched
     )
   let drift = studio_drift_controller(target=studio_buffer_seconds)
+  let buffer_seconds = {seconds_of_main(buffered.buffer_length())}
+  let drift_ppm = {float.truncate(digits=1, drift.correction_ppm())}
   let corrected = stretch(id="drift_#{id}", ratio=drift.ratio, buffered)
 
   # stretch also reads the ratio for remaining-duration queries, so the
   # controller advances here, once per frame.
-  corrected.on_frame(
-    synchronous=true,
-    fun () -> drift.update(seconds_of_main(buffered.buffer_length()))
-  )
+  corrected.on_frame(synchronous=true, fun () -> drift.update(buffer_seconds()))
 
   # Drain into the shared clock so a disconnected standby input's buffer expires
   # and fallback stops treating it as ready.
@@ -218,7 +216,7 @@ def create_studio_input(~id, ~port) =
     synchronous=true,
     fun () ->
       begin
-        let residual = seconds_of_main(buffered.buffer_length())
+        let residual = buffer_seconds()
         if
           residual <= settings.frame.duration()
         then
@@ -257,8 +255,8 @@ def create_studio_input(~id, ~port) =
       name = id,
       status = health.status,
       error = health.error,
-      buffer_seconds = seconds_of_main(buffered.buffer_length()),
-      drift_correction_ppm = float.truncate(digits=1, drift.correction_ppm()),
+      buffer_seconds = buffer_seconds(),
+      drift_correction_ppm = drift_ppm(),
       audio =
         {
           rms_dbfs = studio_levels_dbfs(connected, rms_meter.rms()),
@@ -275,11 +273,8 @@ def create_studio_input(~id, ~port) =
     description="Show readiness, buffer and drift correction for #{id}",
     "#{id}.buffer",
     fun (_) ->
-      begin
-        let s = status()
-        "ready=#{source.is_ready(buffered)}, buffer=#{s.buffer_seconds}s, \
-         drift_correction=#{s.drift_correction_ppm}ppm"
-      end
+      "ready=#{source.is_ready(buffered)}, buffer=#{buffer_seconds()}s, \
+       drift_correction=#{drift_ppm()}ppm"
   )
 
   server.register(
