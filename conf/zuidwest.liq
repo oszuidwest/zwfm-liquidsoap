@@ -60,8 +60,7 @@ output_icecast_stream(
     bitrate = ICECAST_BITRATE_AAC_LOW,
     afterburner = true,
     aot = 'mpeg4_aac_lc',
-    transmux = 'adts',
-    sbr_mode = true
+    transmux = 'adts'
   ),
   description="Mobile Stream (96kbit AAC)",
   mount=ICECAST_MOUNT_AAC_LOW,
@@ -75,8 +74,7 @@ output_icecast_stream(
     bitrate = ICECAST_BITRATE_AAC_HIGH,
     afterburner = true,
     aot = 'mpeg4_aac_lc',
-    transmux = 'adts',
-    sbr_mode = true
+    transmux = 'adts'
   ),
   description="Transport Stream (576kbit AAC)",
   mount=ICECAST_MOUNT_AAC_HIGH,

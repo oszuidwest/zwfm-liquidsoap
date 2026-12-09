@@ -246,19 +246,13 @@ def hls_delete_folder(remote_name) =
 end
 
 def hls_local_files(name_predicate) =
-  if
-    file.exists(HLS_DIR)
-  then
-    list.filter(
-      fun (fname) ->
-        begin
-          not file.is_directory(fname) and name_predicate(path.basename(fname))
-        end,
-      file.ls(absolute=true, sorted=true, HLS_DIR)
-    )
-  else
-    []
-  end
+  list.filter(
+    fun (fname) ->
+      begin
+        not file.is_directory(fname) and name_predicate(path.basename(fname))
+      end,
+    file.ls(absolute=true, sorted=true, HLS_DIR)
+  )
 end
 
 def hls_health() =
@@ -672,12 +666,7 @@ def hls_remove_stale_local_files() =
   end
 
   list.iter(
-    fun (fname) ->
-      try
-        file.remove(fname)
-      catch _ do
-        ()
-      end,
+    file.remove,
     try
       hls_local_files(is_stale)
     catch _ do
@@ -747,7 +736,7 @@ def output_hls_stream(audio_source) =
 
     # MPEG-TS repeats source metadata as timed ID3v2.3 in every segment.
     # HE-AAC and AAC-LC in one ladder needs Liquidsoap >= 2.4.6 (savonet/liquidsoap#5319).
-    def hls_aac_variant(~bitrate, ~profile, ~codecs) =
+    def hls_aac_variant(~bitrate, ~profile) =
       %ffmpeg(
         format = "mpegts",
         %audio(
@@ -757,35 +746,17 @@ def output_hls_stream(audio_source) =
           ac = 2,
           profile = profile
         )
-      ).{bandwidth = bitrate * 1000 + 8000, codecs = codecs, extname = "ts"}
+      ).{bandwidth = bitrate * 1000 + 8000}
     end
 
     # Stream ids also name the variant playlists the mirror publishes.
     let hls_streams =
       [
-        (
-          "aac_48",
-          hls_aac_variant(
-            bitrate=HLS_BITRATE_LOW,
-            profile="aac_he",
-            codecs="mp4a.40.5"
-          )
-        ),
-        (
-          "aac_96",
-          hls_aac_variant(
-            bitrate=HLS_BITRATE_MID,
-            profile="aac_low",
-            codecs="mp4a.40.2"
-          )
-        ),
+        ("aac_48", hls_aac_variant(bitrate=HLS_BITRATE_LOW, profile="aac_he")),
+        ("aac_96", hls_aac_variant(bitrate=HLS_BITRATE_MID, profile="aac_low")),
         (
           "aac_192",
-          hls_aac_variant(
-            bitrate=HLS_BITRATE_HIGH,
-            profile="aac_low",
-            codecs="mp4a.40.2"
-          )
+          hls_aac_variant(bitrate=HLS_BITRATE_HIGH, profile="aac_low")
         )
       ]
 

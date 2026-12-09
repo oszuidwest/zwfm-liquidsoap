@@ -1,9 +1,6 @@
 # Settings and environment configuration
 
 # Liquidsoap engine settings
-settings.ffmpeg.log.verbosity := "warning"
-settings.clock.max_latency := 60.0
-settings.frame.audio.channels := 2
 settings.frame.audio.samplerate := 48000
 
 # Isolate quick tasks from blocking Bunny and DAB I/O.
