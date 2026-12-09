@@ -1,0 +1,30 @@
+%include "../conf/lib/42_studio_align.liq"
+
+def envelope(t) =
+  abs(sin(t * 1.3) + 0.7 * sin(t * 3.1 + 1.0) + 0.4 * sin(t * 7.9 + 2.0))
+end
+def measure(b=envelope, ~a=envelope, ~offset=0.) =
+  def sample(i) =
+    let t = -float(i) * settings.frame.duration()
+    (a(t), b(t - offset))
+  end
+  studio_align_measure(list.init(studio_align_frames, sample))
+end
+
+def check(s) =
+  assert(abs(null.get(measure(offset=s)) - s) < 0.003)
+end
+list.iter(check, [0., 0.047, -0.250, 0.733])
+assert(measure(fun (t) -> abs(sin(1.31 * t) + 0.21 * cos(6.7 * t))) == null)
+assert(measure(offset=0.3, fun (t) -> 0.5 + 0.001 * envelope(t)) == null)
+list.iter(fun (s) -> assert(measure(offset=s) == null), [-1.01, 1.01, 3.])
+
+def periodic(t) =
+  1. + 0.7 * sin(t * 2. * 3.14159265359 / 0.8)
+end
+assert(measure(periodic, a=periodic, offset=1.42) == null)
+def beat(t) =
+  if sin(t * 2. * 3.14159265359 / 0.4) >= 0. then 0.75 else 0.25 end
+end
+assert(measure(a=beat, beat) == null)
+shutdown()

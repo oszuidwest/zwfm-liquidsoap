@@ -120,5 +120,5 @@ def create_radio(~sources) =
   # Expose runtime status and accept optional external now-playing updates.
   register_http_endpoints(radio, active_source, sources=sources)
 
-  radio
+  radio.{active_source = active_source}
 end

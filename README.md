@@ -58,7 +58,7 @@ When silence detection is disabled, a silent studio stays available as long as i
 
 ### Studio inputs
 
-Studio A listens on UDP `8888` and Studio B on UDP `9999` (`SRT_PORT_PRIMARY` and `SRT_PORT_SECONDARY`). The listeners enforce encryption, so every SRT caller must use `SRT_PASSPHRASE`. Each input has a 1-second buffer with a 1.25-second maximum. The studio sender and Liquidsoap clocks drift apart, so Liquidsoap adjusts the playback rate by up to 500 ppm to keep each buffer near 1 second. For the studio side, see [zwfm-encoder](https://github.com/oszuidwest/zwfm-encoder).
+Studio A listens on UDP `8888` and Studio B on UDP `9999` (`SRT_PORT_PRIMARY` and `SRT_PORT_SECONDARY`). The listeners enforce encryption, so every SRT caller must use `SRT_PASSPHRASE`. Each input prebuffers 1 second, and Liquidsoap skips audio that fills the buffer more than 0.25 seconds above its target. The studio sender and Liquidsoap clocks drift apart, so Liquidsoap adjusts the playback rate by up to 500 ppm to keep each buffer at its target. When both studios carry the same programme, Liquidsoap compares their RMS envelopes about every 25 seconds and moves the standby buffer target (0.5 to 2 seconds, at up to 10 ms per second) by the measured offset, so a failover jumps less in time. Alignment never moves the input on air. For the studio side, see [zwfm-encoder](https://github.com/oszuidwest/zwfm-encoder).
 
 ### Audio routing
 
@@ -158,7 +158,7 @@ The control socket is enabled by default. Connect from the host with `socat - UN
 | `radio_prod.force <source>`          | Force `studio_a`, `studio_b`, or `fallback`              |
 | `radio_prod.auto`                    | Restore automatic source selection                       |
 | `radio_prod.skip`                    | Skip the current source                                  |
-| `studio_a.buffer`, `studio_b.buffer` | Show readiness, buffered seconds and drift correction    |
+| `studio_a.buffer`, `studio_b.buffer` | Show readiness, buffer, target and drift correction      |
 | `studio_a.srt`, `studio_b.srt`       | Show SRT connection statistics                           |
 | `silence.enable`, `silence.disable`  | Enable or disable failover on silence                    |
 | `silence.status`                     | Show the silence detection state                         |

@@ -92,19 +92,48 @@ def studio_drift_controller(~target) =
   # against ours, so playback is resampled. 500 ppm keeps the pitch change
   # under one cent.
   let bound = 0.0005
-  let filtered = ref(target)
+  let destination = ref((target, {false}))
+  let target = ref(target)
+  let filtered = ref(target())
   let integral = ref(0.0)
   let correction = ref(0.0)
+  let standby = ref({false})
+  let moving = {fst(destination()) != target()}
+  let off_air = {getter.get(standby())}
+  let can_shift = {not moving() and off_air()}
+  let limit = fun (t) -> max(0.5, min(2.0, t))
+  let max_step = 0.01 * dt # Slew at up to 1% off air.
 
   def update(level) =
-    filtered := filtered() + (level - filtered()) * dt * 10.0 / tau
-    let deviation = filtered() - target
+    # Drift correction alone takes minutes to recover a large fill error. Off
+    # air, rebase at the filtered level and slew back instead.
+    if
+      abs(filtered() - target()) > 0.25 and can_shift()
+    then
+      destination := (target(), {true})
+      target := limit(filtered())
+    end
+    let current = target()
+    let (wanted, valid) = destination()
+    let next =
+      if
+        wanted != current and not (off_air() and valid())
+      then
+        destination := (current, {true})
+        current
+      else
+        max(current - max_step, min(current + max_step, wanted))
+      end
+    let step = next - current
+    target := next
+    filtered := filtered() + step + (level - filtered()) * dt * 10.0 / tau
+    let deviation = filtered() - next
     let wanted = 2.0 * deviation / tau + integral() / (tau * tau)
 
     # Integrate only while unclamped, so a long slew at the limit does not
     # overshoot.
     if abs(wanted) < bound then integral := integral() + deviation * dt end
-    correction := max(-bound, min(bound, wanted))
+    correction := max(-bound, min(bound, wanted)) - step / dt
   end
 
   def ratio() =
@@ -115,7 +144,20 @@ def studio_drift_controller(~target) =
     if stretch_ratio == 1.0 then 1.0 + 1e-12 else stretch_ratio end
   end
 
-  {update = update, ratio = ratio, correction_ppm = {correction() * 1000000.0}}
+  # Only a standby input moves. A shift or recovery in progress wins; the next
+  # measurement repeats a dropped request.
+  def shift(delta, valid) =
+    if can_shift() then destination := (limit(target() + delta), valid) end
+  end
+  {
+    update = update,
+    ratio = ratio,
+    correction_ppm = {correction() * 1000000.0},
+    shift = shift,
+    standby = standby,
+    target = {target()},
+    moving = moving
+  }
 end
 
 # FFmpeg's default MPEG-TS probe queues seconds of live audio after every
@@ -134,13 +176,6 @@ def create_studio_input(~id, ~port) =
       passphrase=SRT_PASSPHRASE,
       content_type=studio_srt_content_type
     )
-
-  # Log connection transitions.
-  studio.on_connect(synchronous=true, fun () -> log_event(id, "connected"))
-  studio.on_disconnect(
-    synchronous=true,
-    fun () -> log_event(id, "disconnected")
-  )
 
   # Pass-through meters preserve the downstream audio.
   let rms_meter =
@@ -189,41 +224,53 @@ def create_studio_input(~id, ~port) =
     buffer(
       id="buffered_#{id}",
       buffer=studio_buffer_seconds,
-      max=studio_buffer_seconds + 0.25,
+      max=10.0,
       switched
     )
-  let drift = studio_drift_controller(target=studio_buffer_seconds)
   let buffer_seconds = {seconds_of_main(buffered.buffer_length())}
+  let drift = studio_drift_controller(target=studio_buffer_seconds)
   let drift_ppm = {float.truncate(digits=1, drift.correction_ppm())}
   let corrected = stretch(id="drift_#{id}", ratio=drift.ratio, buffered)
+  let frame_duration = settings.frame.duration
+
+  # Connection changes and trims make a running alignment measurement stale.
+  let changed = ref(-1)
+  def mark(event) =
+    changed := clock(corrected.clock).ticks()
+    log_event(id, event)
+  end
+  def on_connect() =
+    mark("connected")
+
+    # Discard a final partial frame before the next session's audio.
+    let residual = buffer_seconds()
+    if residual <= frame_duration() then ignore(buffered.seek(residual)) end
+  end
+  studio.on_connect(synchronous=true, on_connect)
+  studio.on_disconnect(synchronous=true, fun () -> mark("disconnected"))
+
+  def update() =
+    # Trim startup bursts here. Keep the writer's overflow limit clear of seek().
+    let excess = buffer_seconds() - drift.target() - 0.25
+    if
+      excess > 0.0 and buffered.seek(excess) > 0.0
+    then
+      mark(
+        "buffer trimmed"
+      )
+    end
+    drift.update(buffer_seconds())
+  end
 
   # stretch also reads the ratio for remaining-duration queries, so the
   # controller advances here, once per frame.
-  corrected.on_frame(synchronous=true, fun () -> drift.update(buffer_seconds()))
+  corrected.on_frame(synchronous=true, update)
+  let envelope =
+    rms.smooth(id="envelope_#{id}", duration=frame_duration(), corrected)
 
   # Drain into the shared clock so a disconnected standby input's buffer expires
   # and fallback stops treating it as ready.
-  output.dummy(
-    id="drain_#{id}",
-    fallible=true,
-    register_telnet=false,
-    corrected
-  )
-
-  # A final partial frame can arrive after the buffer empties and would play
-  # ahead of the next session's audio.
-  studio.on_connect(
-    synchronous=true,
-    fun () ->
-      begin
-        let residual = buffer_seconds()
-        if
-          residual <= settings.frame.duration()
-        then
-          ignore(buffered.seek(residual))
-        end
-      end
-  )
+  output.dummy(id="drain_#{id}", fallible=true, register_telnet=false, envelope)
 
   # Reused by GET /status and the local server command.
   def status() =
@@ -270,11 +317,12 @@ def create_studio_input(~id, ~port) =
 
   # Surface buffer readiness for clock-drift diagnostics.
   server.register(
-    description="Show readiness, buffer and drift correction for #{id}",
+    description="Show readiness, buffer, target and drift correction for #{id}",
     "#{id}.buffer",
     fun (_) ->
-      "ready=#{source.is_ready(buffered)}, buffer=#{buffer_seconds()}s, \
-       drift_correction=#{drift_ppm()}ppm"
+      "ready=#{source.is_ready(buffered)}, buffer=#{buffer_seconds()}s, target=#{
+        drift.target()
+      }s, drift_correction=#{drift_ppm()}ppm"
   )
 
   server.register(
@@ -312,5 +360,5 @@ def create_studio_input(~id, ~port) =
         end
       end
   )
-  corrected
+  envelope.{drift = drift, changed = {changed()}}
 end

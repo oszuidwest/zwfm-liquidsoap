@@ -9,6 +9,7 @@
 %include "lib/30_silence.liq"
 %include "lib/40_source_fallback.liq"
 %include "lib/41_source_studio.liq"
+%include "lib/42_studio_align.liq"
 %include "lib/60_output_icecast.liq"
 %include "lib/61_output_dab.liq"
 %include "lib/62_output_hls.liq"
@@ -42,6 +43,8 @@ let radio =
       ("fallback", emergency_fallback)
     ]
   )
+
+align_studio_inputs(studio_a, studio_b, radio)
 
 # Output streams - Rucphen uses the already processed incoming audio directly
 output_icecast_stream(
