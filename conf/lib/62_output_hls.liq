@@ -735,7 +735,6 @@ def output_hls_stream(audio_source) =
     )
 
     # MPEG-TS repeats source metadata as timed ID3v2.3 in every segment.
-    # HE-AAC and AAC-LC in one ladder needs Liquidsoap >= 2.4.6 (savonet/liquidsoap#5319).
     def hls_aac_variant(~bitrate, ~profile) =
       %ffmpeg(
         format = "mpegts",
@@ -766,7 +765,6 @@ def output_hls_stream(audio_source) =
       then
         hls_remove_stale_local_files()
 
-        # Omit persist_at: a state-write failure during detach can stop the process.
         let hls_output =
           output.file.hls(
             id="hls",
