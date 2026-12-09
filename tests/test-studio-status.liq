@@ -107,4 +107,34 @@ assert(controller_at(-100.0).correction_ppm() == -500.0)
 assert(controller_at(1.0).ratio() != 1.0)
 assert(controller_at(100.0).correction_ppm() == 500.0)
 
+# A role change freezes a shift at the delay already reached, and an input on
+# air takes no new shift.
+let drift = studio_drift_controller(target=1.)
+drift.standby := {true}
+drift.shift(-2., {true})
+drift.update(1.)
+let frozen = drift.target()
+assert(frozen < 1. and drift.ratio() < 1.)
+drift.standby := {false}
+drift.update(frozen)
+drift.shift(-2., {true})
+assert(drift.target() == frozen and not drift.moving())
+drift.standby := {true}
+drift.shift(-2., {true})
+for i = 0 to 2600 do drift.update(drift.target())  end
+assert(drift.target() == 0.5 and not drift.moving())
+
+# Off air, a large fill error ramps back instead of waiting for the PI.
+let recovering = studio_drift_controller(target=1.)
+recovering.standby := {true}
+let level = ref(0.4)
+for i = 0 to 1200 do
+  # A measured shift does not overwrite a recovery in progress.
+  if i == 100 then recovering.shift(0.5, {true}) end
+  recovering.update(level())
+  level := level() + 0.1 - 0.1 / recovering.ratio()
+
+end
+assert(abs(level() - 1.) < 0.25 and recovering.target() == 1.)
+
 shutdown()
