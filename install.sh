@@ -71,7 +71,7 @@ AUDIO_FALLBACK_URL="https://upload.wikimedia.org/wikipedia/commons/6/66/Aaron_Du
 AUDIO_FALLBACK_PATH="${INSTALL_DIR}/audio/fallback.ogg"
 
 # StereoTool configuration
-STEREOTOOL_VERSION="1105"
+STEREOTOOL_VERSION="1108"
 STEREOTOOL_BASE_URL="https://download.thimeo.com"
 STEREOTOOL_ZIP_URL="${STEREOTOOL_BASE_URL}/Stereo_Tool_Generic_plugin_${STEREOTOOL_VERSION}.zip"
 STEREOTOOL_INSTALL_DIR="${INSTALL_DIR}/stereotool"
