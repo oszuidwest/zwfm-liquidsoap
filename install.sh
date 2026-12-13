@@ -242,11 +242,11 @@ Enable web interface=1
 Whitelist=/0
 EOF
 
+mv -fT "${STEREOTOOL_STAGE_DIR}/st_plugin.so" "${STEREOTOOL_INSTALL_DIR}/st_plugin.so"
 STEREOTOOL_RC_PATH="${STEREOTOOL_INSTALL_DIR}/.st_plugin.so.rc"
 if [[ -f "${STEREOTOOL_RC_PATH}" ]]; then
   mv -vfT "${STEREOTOOL_RC_PATH}" "${STEREOTOOL_RC_PATH}.bak.$(date +%Y%m%d%H%M%S)"
 fi
-mv -fT "${STEREOTOOL_STAGE_DIR}/st_plugin.so" "${STEREOTOOL_INSTALL_DIR}/st_plugin.so"
 mv -fT "${STEREOTOOL_STAGE_DIR}/.st_plugin.so.rc" "${STEREOTOOL_RC_PATH}"
 
 # StereoTool only deletes its logs above 4 GB, so the daily systemd-tmpfiles cleanup
