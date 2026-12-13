@@ -6,8 +6,9 @@ FUNCTIONS_LIB_URL="https://raw.githubusercontent.com/oszuidwest/bash-functions/$
 FUNCTIONS_LIB_PATH=$(mktemp)
 STEREOTOOL_ZIP_PATH=$(mktemp)
 STEREOTOOL_PLUGIN_TMP=$(mktemp)
+STEREOTOOL_STAGE_DIR=""
 
-trap 'rm -f "${FUNCTIONS_LIB_PATH}" "${STEREOTOOL_ZIP_PATH}" "${STEREOTOOL_PLUGIN_TMP}"' EXIT
+trap 'rm -f "${FUNCTIONS_LIB_PATH}" "${STEREOTOOL_ZIP_PATH}" "${STEREOTOOL_PLUGIN_TMP}"; rm -rf "${STEREOTOOL_STAGE_DIR}"' EXIT
 
 clear || true
 
@@ -230,18 +231,23 @@ if [[ ! -s "${STEREOTOOL_PLUGIN_TMP}" ]]; then
   exit 1
 fi
 
-install -m 644 "${STEREOTOOL_PLUGIN_TMP}" "${STEREOTOOL_INSTALL_DIR}/st_plugin.so"
-
-# Write StereoTool configuration
-STEREOTOOL_RC_PATH="${STEREOTOOL_INSTALL_DIR}/.st_plugin.so.rc"
-if [[ -f "${STEREOTOOL_RC_PATH}" ]] && ! file_backup "${STEREOTOOL_RC_PATH}"; then
-  exit 1
-fi
-cat > "${STEREOTOOL_RC_PATH}" <<'EOF'
+# The container user owns the StereoTool directory and can swap its entries at any time.
+# Finish the files in a root-owned directory and rename them into place, so root never
+# writes through a path the container controls.
+STEREOTOOL_STAGE_DIR=$(mktemp -d -p "${INSTALL_DIR}")
+install -m 644 "${STEREOTOOL_PLUGIN_TMP}" "${STEREOTOOL_STAGE_DIR}/st_plugin.so"
+cat > "${STEREOTOOL_STAGE_DIR}/.st_plugin.so.rc" <<'EOF'
 [Stereo Tool Configuration]
 Enable web interface=1
 Whitelist=/0
 EOF
+
+STEREOTOOL_RC_PATH="${STEREOTOOL_INSTALL_DIR}/.st_plugin.so.rc"
+if [[ -f "${STEREOTOOL_RC_PATH}" ]]; then
+  cp -Pv --remove-destination -T "${STEREOTOOL_RC_PATH}" "${STEREOTOOL_RC_PATH}.bak.$(date +%Y%m%d%H%M%S)"
+fi
+mv --no-copy -fT "${STEREOTOOL_STAGE_DIR}/st_plugin.so" "${STEREOTOOL_INSTALL_DIR}/st_plugin.so"
+mv --no-copy -fT "${STEREOTOOL_STAGE_DIR}/.st_plugin.so.rc" "${STEREOTOOL_RC_PATH}"
 
 # StereoTool only deletes its logs above 4 GB, so the daily systemd-tmpfiles cleanup
 # removes them after 30 days. m: ages by mtime only; reads and chown do not reset it.
