@@ -30,6 +30,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           LATEST=$(gh api repos/savonet/liquidsoap/releases/latest --jq '.tag_name' | sed 's/^v//')
+          if [[ ! "${LATEST}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid Liquidsoap version: ${LATEST}" >&2
+            exit 1
+          fi
           echo "version=$LATEST" >> "$GITHUB_OUTPUT"
           echo "Latest version: $LATEST"
 
@@ -80,7 +84,6 @@ jobs:
           git push
 
       - name: Summary
-        if: always()
         run: |
           {
             echo "## Liquidsoap Auto-Update"
