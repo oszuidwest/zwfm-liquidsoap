@@ -244,10 +244,10 @@ EOF
 
 STEREOTOOL_RC_PATH="${STEREOTOOL_INSTALL_DIR}/.st_plugin.so.rc"
 if [[ -f "${STEREOTOOL_RC_PATH}" ]]; then
-  cp -Pv --remove-destination -T "${STEREOTOOL_RC_PATH}" "${STEREOTOOL_RC_PATH}.bak.$(date +%Y%m%d%H%M%S)"
+  mv -vfT "${STEREOTOOL_RC_PATH}" "${STEREOTOOL_RC_PATH}.bak.$(date +%Y%m%d%H%M%S)"
 fi
-mv --no-copy -fT "${STEREOTOOL_STAGE_DIR}/st_plugin.so" "${STEREOTOOL_INSTALL_DIR}/st_plugin.so"
-mv --no-copy -fT "${STEREOTOOL_STAGE_DIR}/.st_plugin.so.rc" "${STEREOTOOL_RC_PATH}"
+mv -fT "${STEREOTOOL_STAGE_DIR}/st_plugin.so" "${STEREOTOOL_INSTALL_DIR}/st_plugin.so"
+mv -fT "${STEREOTOOL_STAGE_DIR}/.st_plugin.so.rc" "${STEREOTOOL_RC_PATH}"
 
 # StereoTool only deletes its logs above 4 GB, so the daily systemd-tmpfiles cleanup
 # removes them after 30 days. m: ages by mtime only; reads and chown do not reset it.
