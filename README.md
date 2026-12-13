@@ -85,7 +85,7 @@ Each Icecast, DAB+, and HLS output runs on its own clock with a buffered safe so
 
 Requirements:
 
-- Debian 13 or Ubuntu 24.04 or newer, 64-bit, on AMD64 or ARM64
+- A 64-bit Debian-based host on AMD64 or ARM64. Debian 13 and Ubuntu 24.04 are recommended.
 - Root access
 - Docker with Docker Compose, `curl`, and `dpkg`
 
