@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
 
 jobs:
@@ -76,12 +77,16 @@ jobs:
 
       - name: Commit and push
         if: steps.compare.outputs.update_needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
           git add Dockerfile docker-compose.yml
           git commit -m "chore(deps): bump liquidsoap from ${{ steps.current.outputs.version }} to ${{ steps.latest.outputs.version }}"
           git push
+          # A push with GITHUB_TOKEN does not start CI, a dispatch does.
+          gh workflow run ci.yml --ref "$GITHUB_REF_NAME"
 
       - name: Summary
         run: |
