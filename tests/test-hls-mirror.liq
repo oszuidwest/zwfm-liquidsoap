@@ -94,11 +94,10 @@ assert_attempts(1007.0, 3)
 assert_attempts(1010.0, 3)
 assert_attempts(1011.0, 4)
 assert_attempts(1014.0, 4)
-assert(has_message("failed_passes=4"))
+assert(r/failed_passes=4$/.test(list.hd(messages())))
 assert(worker.error() == "upload_failed")
 failing_name := ""
-fake_now := 1015.0
-worker.run()
+assert_attempts(1015.0, 7)
 assert(calls() == [a, a, a, a, a, b, playlist_name])
 assert(worker.synced_playlist() == first)
 assert(worker.error() == "")
