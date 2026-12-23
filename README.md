@@ -44,7 +44,7 @@ Blue lines carry audio. Pink lines carry now-playing metadata from zwfm-metadata
 
 ## Architecture
 
-Liquidsoap selects the source in this order: Studio A, Studio B, emergency audio file. A studio leaves the chain when it is silent or when its SRT connection closes, and returns when it delivers continuous audio again. In automatic mode, when Studio A becomes ready while Studio B covers for it, Studio B stays on air until a fresh alignment measurement (below) finds both within 2 ms, or until Studio A has been ready for 2 minutes. If Studio B drops in that time, Studio A takes over at once.
+Liquidsoap selects the source in this order: Studio A, Studio B, emergency audio file. A studio leaves the chain when it is silent or when its SRT connection closes, and returns when it delivers continuous audio again. In automatic mode, if A becomes ready while B is on air, B stays on air until a fresh check after alignment measures less than 1 ms of offset. A takes over after 2 minutes even without a match, or immediately if B drops. Either case can cause a jump.
 
 | Variable                 | Default | Meaning                                       |
 | ------------------------ | ------- | --------------------------------------------- |
@@ -58,7 +58,7 @@ When silence detection is disabled, a silent studio stays available as long as i
 
 ### Studio inputs
 
-Studio A listens on UDP `8888` and Studio B on UDP `9999` (`SRT_PORT_PRIMARY` and `SRT_PORT_SECONDARY`). The listeners enforce encryption, so every SRT caller must use `SRT_PASSPHRASE`. Each input prebuffers 1 second, and Liquidsoap skips audio that fills the buffer more than 0.25 seconds above its target. The studio sender and Liquidsoap clocks drift apart, so Liquidsoap adjusts the playback rate by up to 500 ppm to keep each buffer at its target. When both studios carry the same programme, Liquidsoap compares their RMS envelopes about every 25 seconds and moves the standby buffer target (0.5 to 2 seconds, at up to 10 ms per second) by the measured offset, so a failover jumps less in time. Alignment never moves the input on air. For the studio side, see [zwfm-encoder](https://github.com/oszuidwest/zwfm-encoder).
+Studio A listens on UDP `8888` and Studio B on UDP `9999` (`SRT_PORT_PRIMARY` and `SRT_PORT_SECONDARY`). The listeners enforce encryption, so every SRT caller must use `SRT_PASSPHRASE`. Each input prebuffers 1 second. The studio sender and Liquidsoap clocks drift apart, so Liquidsoap adjusts the playback rate by up to 500 ppm on air. When both studios carry the same programme, Liquidsoap measures the offset between them and shifts the standby input to match, so a failover jumps less in time. Alignment never moves the input on air. [docs/studio-alignment.md](docs/studio-alignment.md) describes the measurement, the buffer limits, and the `[align:3]` log lines. For the studio side, see [zwfm-encoder](https://github.com/oszuidwest/zwfm-encoder).
 
 ### Audio routing
 
@@ -200,7 +200,7 @@ Liquidsoap writes an audio-only live window with three MPEG-TS variants (48 kbps
 
 ## Troubleshooting
 
-Start with `GET /status` and `docker compose logs -f`. If the source switches repeatedly, check `studio_a.srt` and `studio_b.srt` for round-trip time and packet drops, and change `SILENCE_THRESHOLD` or `SILENCE_SWITCH_SECONDS` only when valid audio is detected as silence. If an Icecast mount is disconnected, check `outputs.icecast.streams`, the Icecast credentials, and whether the server is reachable. If DAB+ is degraded or down, run `dab.status`, check the TCP state and ACK age of each destination, and look for ODR-AudioEnc restarts in the logs. If HLS is stale or degraded, run `hls.status` and follow [docs/hls-operations.md](docs/hls-operations.md#troubleshooting). If StereoTool is not active, check that the station uses StereoTool, that `STEREOTOOL_LICENSE` is set, and that the web interface shows no license error.
+Start with `GET /status` and `docker compose logs -f`. If the source switches repeatedly, check `studio_a.srt` and `studio_b.srt` for round-trip time and packet drops, and change `SILENCE_THRESHOLD` or `SILENCE_SWITCH_SECONDS` only when valid audio is detected as silence. If A returns slowly or a switch jumps, check the `[align:3]` lines and see [docs/studio-alignment.md](docs/studio-alignment.md#reading-the-log). If an Icecast mount is disconnected, check `outputs.icecast.streams`, the Icecast credentials, and whether the server is reachable. If DAB+ is degraded or down, run `dab.status`, check the TCP state and ACK age of each destination, and look for ODR-AudioEnc restarts in the logs. If HLS is stale or degraded, run `hls.status` and follow [docs/hls-operations.md](docs/hls-operations.md#troubleshooting). If StereoTool is not active, check that the station uses StereoTool, that `STEREOTOOL_LICENSE` is set, and that the web interface shows no license error.
 
 ## Development
 

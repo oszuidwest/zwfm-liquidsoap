@@ -15,6 +15,14 @@ def check(s) =
   assert(abs(null.get(measure(offset=s)) - s) < 0.003)
 end
 list.iter(check, [0., 0.047, -0.250, 0.733])
+
+# Sparse samples can bias the interpolated peak even on identical audio.
+let fast = fun (t) -> envelope(10. * t)
+assert(abs(null.get(measure(a=fast, fast))) < 0.0005)
+let pulse = fun (t) -> if envelope(t) > 0.7 then 1. else 0. end
+let late = fun (t) -> 0.75 * pulse(t) + 0.25 * pulse(t - 0.02)
+assert(abs(null.get(measure(a=pulse, late)) - 0.005) < 0.0005)
+assert(measure(fun (t) -> envelope(t) + 0.1 * (1. + sin(100. * t))) == null)
 assert(measure(fun (t) -> abs(sin(1.31 * t) + 0.21 * cos(6.7 * t))) == null)
 assert(measure(offset=0.3, fun (t) -> 0.5 + 0.001 * envelope(t)) == null)
 list.iter(fun (s) -> assert(measure(offset=s) == null), [-1.01, 1.01, 3.])
