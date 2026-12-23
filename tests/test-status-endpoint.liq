@@ -26,11 +26,17 @@ environment.set("HLS_BUNNY_ACCESS_KEY", "")
 %include "../conf/lib/61_output_dab.liq"
 %include "../conf/lib/62_output_hls.liq"
 
-let dab_fixture =
-  dab_parse_ack_monitor(
-    "ok\ntcp://192.0.2.10:9171\tok\tESTAB\t0\t100\t101\t1745\t1\t0\t"
-  )
-dab_set_ack_status(dab_fixture.status, destinations=dab_fixture.destinations)
+dab_set_ack_status(
+  "ok",
+  destinations=[
+    dab_destination_record(
+      metrics={...dab_no_metrics, tcp_state = null("ESTAB")},
+      ack_age=0,
+      "tcp://192.0.2.10:9171",
+      "ok"
+    )
+  ]
+)
 
 # Keep the Icecast stream disconnected.
 output_icecast_stream(

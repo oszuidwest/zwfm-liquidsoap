@@ -15,6 +15,4 @@ RUN apt-get update \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --chmod=0755 bin/dab-tcp-ack-monitor /usr/local/bin/dab-tcp-ack-monitor
-
 USER liquidsoap
