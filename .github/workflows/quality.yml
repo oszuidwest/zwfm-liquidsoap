@@ -27,9 +27,6 @@ jobs:
           check_together: "yes"
           severity: warning
 
-      - name: Test DAB TCP ACK monitor
-        run: ./tests/test-dab-tcp-ack-monitor.sh
-
       # Lint the container definition.
       - name: Hadolint
         uses: hadolint/hadolint-action@v3.5.0

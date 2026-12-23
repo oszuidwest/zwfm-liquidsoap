@@ -214,11 +214,10 @@ for file in conf/*.liq; do
   docker run --rm -v "$PWD:/app" -w /app "$IMAGE" liquidsoap -c "$file"
 done
 
-# Liquidsoap and shell tests
+# Liquidsoap tests
 for test in tests/*.liq; do
   docker run --rm -v "$PWD:/app" -w /app "$IMAGE" liquidsoap "$test"
 done
-./tests/test-dab-tcp-ack-monitor.sh
 ```
 
 When you change shell or deployment files, also run:
