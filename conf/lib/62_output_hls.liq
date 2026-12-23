@@ -373,12 +373,8 @@ def hls_create_playlist_worker(
   # A pass stops at its first failure, so this runs at most once per pass.
   def on_error(code, reason) =
     last_error := code
-    retry_at :=
-      now() +
-        min(
-          hls_publication_retry_delay_max,
-          pow(2.0, float_of_int(failed_passes()))
-        )
+    let backoff = pow(2.0, float_of_int(failed_passes()))
+    retry_at := now() + min(hls_publication_retry_delay_max, backoff)
     failed_passes := failed_passes() + 1
     report(
       2,
