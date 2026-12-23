@@ -14,18 +14,21 @@ Liquidsoap skips audio when a standby buffer is more than 0.25 seconds above its
 
 ## Measurement
 
-Liquidsoap compares 3 seconds of level measurements from both studios. The search covers ±1 second, narrowing to ±300 ms when a recent match puts the expected remaining offset below 20 ms. A gap, skip or shift requires fresh audio, and an uncertain match never counts as aligned.
+Liquidsoap records a level every 20 ms, plus one for its second half, for both studios. The comparison uses levels 10 ms apart. It runs as one query on an in-memory SQLite database, which is part of Liquidsoap, because the same sums in the script language take about a hundred times as long.
 
-- Liquidsoap polls every half second and normally measures every 25 seconds.
-- While A waits to return, it measures as soon as enough fresh audio is available.
-- During the 88-second window, it retries failed checks and measures more often until it has estimated the clock difference at least twice and the latest adjustment is below 40 ppm.
-- For up to 25 seconds after a shift, it rechecks unconfirmed alignment when the narrow search applies.
+- The first search compares at least 0.5 seconds of programme and finds offsets up to 460 ms. While it fails, the window grows to 3 seconds. After five seconds without a match, the search covers almost 1 second either way.
+- While B plays, its earlier levels are kept, so a returning A can be compared at once. The first frame of A is skipped because it is only partly filled.
+- An offset above 3 ms moves the standby only after three measurements agree, or two when A has just returned. One false match therefore moves nothing.
+- While A waits, each check covers the last 0.4 to 0.8 seconds.
+- For 40 seconds after a gap or skip, it measures about every 2 seconds. After that, every 8 seconds.
 
-The clock correction uses matches at least 30 seconds apart, without a gap or skip between them. It survives an outage.
+A gap, skip or shift requires fresh audio from A, and an uncertain match never counts as aligned.
+
+The clock correction learns from small offsets between accepted measurements. A jump never changes it, and it survives an outage.
 
 ## Return to studio A
 
-In automatic mode, when A becomes ready again, B stays on air until a fresh narrow check confirms an offset below 1 ms. A takes over after it has been ready for 2 minutes without interruption, or at once when B drops.
+In automatic mode, when A becomes ready again, B stays on air until four fresh checks within 4 seconds each show an offset below 1 ms. That usually takes 4 to 8 seconds. A takes over after it has been ready for 2 minutes without interruption, or at once when B drops.
 
 ## Reading the log
 
@@ -40,4 +43,5 @@ Some `null` lines are normal, for example around a song change or in audio with 
 
 - The offset is an estimate. A switch above 2 ms remains possible.
 - If the input on air drops before the standby is aligned, the switch can jump.
+- A steady beat combined with an offset above 460 ms can produce a false match.
 - Different programmes can prevent a match, so A returns after 2 minutes, or produce a false one.

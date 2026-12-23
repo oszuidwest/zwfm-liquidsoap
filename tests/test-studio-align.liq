@@ -6,7 +6,8 @@ end
 def measure(b=envelope, ~a=envelope, ~offset=0.) =
   def sample(i) =
     let t = -float(i) * settings.frame.duration()
-    (a(t), b(t - offset))
+    let meter = fun (v) -> ((v, v), (v, v))
+    (meter(a(t)), meter(b(t - offset)))
   end
   studio_align_measure(list.init(studio_align_frames, sample))
 end
@@ -19,9 +20,6 @@ list.iter(check, [0., 0.047, -0.250, 0.733])
 # Sparse samples can bias the interpolated peak even on identical audio.
 let fast = fun (t) -> envelope(10. * t)
 assert(abs(null.get(measure(a=fast, fast))) < 0.0005)
-let pulse = fun (t) -> if envelope(t) > 0.7 then 1. else 0. end
-let late = fun (t) -> 0.75 * pulse(t) + 0.25 * pulse(t - 0.02)
-assert(abs(null.get(measure(a=pulse, late)) - 0.005) < 0.0005)
 assert(measure(fun (t) -> envelope(t) + 0.1 * (1. + sin(100. * t))) == null)
 assert(measure(fun (t) -> abs(sin(1.31 * t) + 0.21 * cos(6.7 * t))) == null)
 assert(measure(offset=0.3, fun (t) -> 0.5 + 0.001 * envelope(t)) == null)
@@ -35,6 +33,16 @@ def beat(t) =
   if sin(t * 2. * 3.14159265359 / 0.4) >= 0. then 0.75 else 0.25 end
 end
 assert(measure(a=beat, beat) == null)
+
+# The late halves coincide. Half-amplitude RMS in B's early reading
+# moves the interpolated peak one quarter of a half-frame.
+def halves(i) =
+  let v = i == 37 ? 1. : 0.
+  let meter = fun (full) -> ((v * full, 0.), (v, 0.))
+  (meter(sqrt(0.5)), meter(sqrt(0.625)))
+end
+let lag = null.get(studio_align_measure(margin=25, list.init(75, halves)))
+assert(abs(lag + settings.frame.duration() / 8.) < 1e-6)
 
 # B holds from A's last missing tick until a later window is aligned or 2 min.
 def hold(held, now, ~on_b=true, ~a_ready=true, ~aligned=-1) =

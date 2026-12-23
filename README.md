@@ -44,7 +44,7 @@ Blue lines carry audio. Pink lines carry now-playing metadata from zwfm-metadata
 
 ## Architecture
 
-Liquidsoap selects the source in this order: Studio A, Studio B, emergency audio file. A studio leaves the chain when it is silent or when its SRT connection closes, and returns when it delivers continuous audio again. In automatic mode, if A becomes ready while B is on air, B stays on air until a fresh check after alignment measures less than 1 ms of offset. A takes over after 2 minutes even without a match, or immediately if B drops. Either case can cause a jump.
+Liquidsoap selects the source in this order: Studio A, Studio B, emergency audio file. A studio leaves the chain when it is silent or when its SRT connection closes, and returns when it delivers continuous audio again. In automatic mode, if A becomes ready while B is on air, B stays on air until four fresh checks after alignment each measure less than 1 ms of offset. A takes over after 2 minutes even without a match, or immediately if B drops. Either case can cause a jump.
 
 | Variable                 | Default | Meaning                                       |
 | ------------------------ | ------- | --------------------------------------------- |
