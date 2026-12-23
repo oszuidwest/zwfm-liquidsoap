@@ -48,29 +48,21 @@ hls_local_file_names :=
 hls_local_last_update_at := time()
 
 let now = time()
-let cleanup_error = ref("worker_failed")
-let cleanup_worker = {error = cleanup_error}
 let oldest_worker = mirror_worker("upload_failed", 1, 0, now - 5.0)
 let newest_worker = mirror_worker("", 2, 1, now)
-hls_mirror_health_tick(newest_worker, [oldest_worker], cleanup_worker)
-assert(hls_mirror_error() == "worker_failed")
+let current_worker = mirror_worker("", 0, 0, now)
+let unpublished_worker = mirror_worker("", 0, 0, null)
+let stale_worker = mirror_worker("", 0, 0, now - hls_stale_after_seconds - 1.0)
+hls_mirror_health_tick(newest_worker, [oldest_worker])
+assert(hls_mirror_error() == "upload_failed")
 assert(hls_mirror_pending() == {segments = 3, playlists = 1})
 assert(hls_mirror_last_published_at() == oldest_worker.published_at())
 
-cleanup_error := ""
-hls_mirror_health_tick(
-  oldest_worker,
-  [mirror_worker("", 0, 0, null)],
-  cleanup_worker
-)
+hls_mirror_health_tick(oldest_worker, [unpublished_worker])
 assert(hls_mirror_error() == "upload_failed")
 assert(not null.defined(hls_mirror_last_published_at()))
 
-hls_mirror_health_tick(
-  mirror_worker("", 1, 0, time()),
-  [mirror_worker("", 0, 0, time())],
-  cleanup_worker
-)
+hls_mirror_health_tick(mirror_worker("", 1, 0, now), [current_worker])
 
 let healthy = hls_health()
 assert(healthy.status == "ok")
@@ -95,22 +87,16 @@ assert(not string.contains(substring="\"sync_age_seconds\":", encoded))
 assert(string.contains(substring="\"published_age_seconds\":", encoded))
 
 # Freshness follows the stalest variant and excludes the static master playlist.
-hls_mirror_health_tick(
-  mirror_worker("", 0, 0, time()),
-  [
-    mirror_worker("", 0, 0, time() - hls_stale_after_seconds - 1.0),
-    mirror_worker("", 0, 0, time())
-  ],
-  cleanup_worker
-)
+hls_mirror_health_tick(current_worker, [stale_worker, current_worker])
 assert(hls_health().mirror.status == "degraded")
 assert(hls_health().mirror.error == "stalled")
-hls_mirror_health_tick(
-  mirror_worker("", 0, 0, null),
-  [mirror_worker("", 0, 0, time())],
-  cleanup_worker
-)
+hls_mirror_health_tick(unpublished_worker, [current_worker])
 assert(hls_health().mirror.status == "ok")
+
+# Exceptions do not leave a guarded task, so its thread keeps running.
+let failing_task =
+  hls_guard_task("test", fun () -> error.raise(error.invalid, "simulated"))
+failing_task()
 
 # Only created or updated playlists count as writer progress.
 hls_local_last_update_at := null

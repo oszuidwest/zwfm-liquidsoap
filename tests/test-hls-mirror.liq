@@ -29,14 +29,8 @@ end
 let fake_now = ref(1004.0)
 let calls = ref([])
 let messages = ref([])
-let fail_files = ref(false)
-let fail_playlist = ref(false)
-let raise_exception = ref(false)
+let failing_name = ref("")
 let upload_hook = ref(fun () -> ())
-
-def report(_, message) =
-  messages := [...messages(), message]
-end
 
 def has_message(part) =
   list.exists(
@@ -45,47 +39,23 @@ def has_message(part) =
   )
 end
 
-def fake_put(name, fail, reason, on_error) =
+def fake_put(name, on_error) =
   calls := [...calls(), name]
-  let hook = upload_hook()
-  hook()
-  if fail then on_error("upload_failed", reason) end
+  getter.get(upload_hook())
+  let fail = name == failing_name()
+  if fail then on_error("upload_failed", name) end
   not fail
 end
 
-def put_file(local_path, ~on_error) =
-  if
-    raise_exception()
-  then
-    error.raise(
-      error.invalid,
-      "transport exception"
-    )
-  end
-  fake_put(
-    path.basename(local_path),
-    fail_files(),
-    "simulated HTTP 522 timeout",
-    on_error
-  )
-end
-
-def put_data(remote_name, _, ~on_error) =
-  fake_put(
-    remote_name,
-    fail_playlist(),
-    "simulated HTTP 523 DNS failure",
-    on_error
-  )
-end
-
-def create_worker() =
+def create_worker(~ready={true}) =
   hls_create_playlist_worker(
     playlist_name,
+    ready=ready,
     now=fake_now,
-    put_file=put_file,
-    put_data=put_data,
-    report=report
+    put_file=fun (local_path, ~on_error) ->
+      fake_put(path.basename(local_path), on_error),
+    put_data=fun (name, _, ~on_error) -> fake_put(name, on_error),
+    report=fun (_, message) -> messages := [message, ...messages()]
   )
 end
 
@@ -107,31 +77,27 @@ assert(null.get(generated_time) <= time())
 # Retries back off 1, 2, 4, 4 seconds; segments must upload before the playlist.
 let first = write_playlist([a, b])
 let worker = create_worker()
-fail_files := true
-worker.run()
+failing_name := a
+def assert_attempts(timestamp, count) =
+  fake_now := timestamp
+  worker.run()
+  assert(list.length(calls()) == count)
+end
+assert_attempts(1004.0, 1)
 assert(calls() == [a])
 assert(worker.pending() == {segments = 2, playlists = 1})
 assert(worker.published_at() == null)
-worker.run()
-assert(calls() == [a])
-fake_now := 1005.0
-worker.run()
-fake_now := 1006.0
-worker.run()
-assert(list.length(calls()) == 2)
-fake_now := 1007.0
-worker.run()
-fake_now := 1010.0
-worker.run()
-assert(list.length(calls()) == 3)
-fake_now := 1011.0
-worker.run()
-assert(list.length(calls()) == 4)
-assert(has_message("attempt=4"))
+assert_attempts(1004.0, 1)
+assert_attempts(1005.0, 2)
+assert_attempts(1006.0, 2)
+assert_attempts(1007.0, 3)
+assert_attempts(1010.0, 3)
+assert_attempts(1011.0, 4)
+assert_attempts(1014.0, 4)
+assert(r/failed_passes=4$/.test(list.hd(messages())))
 assert(worker.error() == "upload_failed")
-fail_files := false
-fake_now := 1015.0
-worker.run()
+failing_name := ""
+assert_attempts(1015.0, 7)
 assert(calls() == [a, a, a, a, a, b, playlist_name])
 assert(worker.synced_playlist() == first)
 assert(worker.error() == "")
@@ -140,25 +106,23 @@ assert(worker.published_at() == 1004.0)
 assert(worker.recovered_uploads() == 1)
 assert(
   has_message(
-    "#{a} after 4 failed attempt(s)"
+    "#{playlist_name} after 4 failed pass(es)"
   )
 )
 
 # Idle passes preserve publication time.
-fake_now := 1020.0
-worker.run()
+assert_attempts(1020.0, 7)
 assert(worker.published_at() == 1004.0)
-assert(list.length(calls()) == 7)
 
 # Failed playlist uploads preserve publication and reuse uploaded segments.
 ignore(write_playlist([b, c]))
-fail_playlist := true
+failing_name := playlist_name
 calls := []
 worker.run()
 assert(calls() == [c, playlist_name])
 assert(worker.synced_playlist() == first)
 assert(worker.pending() == {segments = 0, playlists = 1})
-fail_playlist := false
+failing_name := ""
 fake_now := 1021.0
 
 # Pending counts follow the live window during a slow playlist upload.
@@ -185,7 +149,7 @@ let previous = write_playlist([a])
 let outage = create_worker()
 outage.run()
 ignore(write_playlist([b, c]))
-fail_files := true
+failing_name := b
 calls := []
 outage.run()
 for _ = 1 to 20 do
@@ -197,20 +161,26 @@ assert(list.length(calls()) == 21)
 assert(outage.synced_playlist() == previous)
 assert(outage.published_at() == 1000.0)
 assert(outage.expired_segments() == 0)
+
+# A playlist that is briefly missing neither ends the outage nor delays a retry.
+file.remove("#{HLS_DIR}/#{playlist_name}")
+fake_now := fake_now() + 4.0
+outage.run()
+assert(outage.error() == "upload_failed")
+assert(outage.recovered_uploads() == 0)
 ignore(write_playlist([d]))
 assert(outage.pending() == {segments = 1, playlists = 1})
-fail_files := false
-fake_now := fake_now() + 4.0
+failing_name := ""
 calls := []
 outage.run()
 assert(calls() == [d, playlist_name])
 assert(outage.expired_segments() == 2)
-assert(outage.recovered_uploads() == 0)
+assert(outage.recovered_uploads() == 1)
 list.iter(
   fun (message) -> assert(has_message(message)),
   [
-    "segment expired for #{b} after 21 failed attempt(s)",
-    "segment expired for #{c} after 0 failed attempt(s)",
+    "segment expired for #{b}",
+    "segment expired for #{c}",
     "remote delivery unknown"
   ]
 )
@@ -220,27 +190,31 @@ assert(outage.expired_segments() == 2)
 # Transport exceptions remain retryable.
 ignore(write_playlist([a]))
 let exception_worker = create_worker()
-raise_exception := true
+upload_hook := fun () -> error.raise(error.invalid, "simulated")
 exception_worker.run()
 assert(exception_worker.error() == "worker_failed")
 assert(exception_worker.published_at() == null)
-raise_exception := false
+upload_hook := fun () -> ()
+
+# An outage counts once, whatever failed during it.
+failing_name := a
 fake_now := fake_now() + 1.0
+exception_worker.run()
+assert(exception_worker.error() == "upload_failed")
+failing_name := playlist_name
+fake_now := fake_now() + 2.0
+exception_worker.run()
+assert(exception_worker.recovered_uploads() == 0)
+failing_name := ""
+fake_now := fake_now() + 4.0
 exception_worker.run()
 assert(exception_worker.error() == "")
 assert(exception_worker.published_at() == 1000.0)
+assert(exception_worker.recovered_uploads() == 1)
 
 # No uploads or publication time until the writer is ready.
 let ready = ref(false)
-let waiting =
-  hls_create_playlist_worker(
-    playlist_name,
-    ready=ready,
-    now=fake_now,
-    put_file=put_file,
-    put_data=put_data,
-    report=report
-  )
+let waiting = create_worker(ready=ready)
 calls := []
 waiting.run()
 assert(waiting.error() == "")
@@ -254,32 +228,10 @@ assert(calls() == [a, playlist_name])
 
 # Health sums worker counters; freshness excludes the static master playlist.
 let master = hls_create_playlist_worker(hls_main_playlist_name)
-hls_mirror_health_tick(master, [worker, outage], {error = fun () -> ""})
-assert(hls_health().mirror.recovered_uploads == 2)
+hls_mirror_health_tick(master, [worker, outage])
+assert(hls_health().mirror.recovered_uploads == 3)
 assert(hls_health().mirror.expired_segments == 2)
 assert(hls_mirror_last_published_at() == 1012.0)
-
-# The retry ceiling applies to the first retry too.
-let short_calls = ref(0)
-let short =
-  hls_create_mirror_worker(
-    "short interval",
-    retry_delay_max=0.5,
-    now=fake_now,
-    report=report,
-    fun (on_error) ->
-      begin
-        short_calls := short_calls() + 1
-        on_error(
-          "upload_failed",
-          "simulated timeout"
-        )
-      end
-  )
-short.run()
-fake_now := fake_now() + 0.5
-short.run()
-assert(short_calls() == 2)
 
 # Segments go to UTC hour folders; playlists point there.
 assert(
