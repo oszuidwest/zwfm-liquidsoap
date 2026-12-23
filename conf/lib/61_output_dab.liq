@@ -136,19 +136,29 @@ def dab_configured_destinations(~failure=null, status) =
   )
 end
 
-# The port identifies a destination. Only destinations that share a port need
-# their address too, because a name lookup can block or fail while audio flows.
-def dab_find_socket(sockets, hostname, port, shared_port) =
+# The port identifies a destination. Destinations that share a port need their
+# address too, but only for a new connection, because a name lookup can block or
+# fail while audio flows.
+def dab_find_socket(sockets, destination, hostname, port, shared_port) =
   let sockets = list.filter(fun (conn) -> conn.port == port, sockets)
+  def is_known(conn) =
+    list.exists(
+      fun ((d, progress)) ->
+        d == destination
+        and null(progress.connection) == conn.metrics?.connection,
+      dab_ack_progress()
+    )
+  end
+  let known = shared_port ? list.filter(is_known, sockets) : sockets
   let sockets =
     if
-      shared_port and not list.is_empty(sockets)
+      list.is_empty(known) and not list.is_empty(sockets)
     then
       let addresses = host.of_name(hostname)?.addresses ?? []
       let ips = list.map(fun (ip) -> ip.to_string(), addresses)
       list.filter(fun (conn) -> list.mem(conn.address, ips), sockets)
     else
-      sockets
+      known
     end
   list.find(
     default=list.hd(default=dab_no_socket, sockets),
@@ -231,7 +241,8 @@ def dab_check_destinations(now, sockets, destinations) =
           fun ((other, _, p)) -> other != destination and p == port,
           targets
         )
-      let conn = dab_find_socket(sockets, hostname, port, shared_port)
+      let conn =
+        dab_find_socket(sockets, destination, hostname, port, shared_port)
       dab_check_tcp_destination(now, conn, destination)
     end
   end

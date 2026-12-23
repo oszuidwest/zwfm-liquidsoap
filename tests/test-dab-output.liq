@@ -132,6 +132,21 @@ let names = ["tcp://localhost:9171", "tcp://unknown.invalid:9171"]
 let loopback = ss_line(peer="127.0.0.1:9171", 100, 101)
 assert(statuses(names, loopback) == ("degraded", ["ok", "down"]))
 
+# A known connection needs no lookup, so failing DNS cannot take it down.
+let known =
+  {connection = "10.0.0.2:41000>192.0.2.10:9171", acked = 1, since = 100}
+dab_ack_progress := [(list.nth(names, 1), known)]
+let kept =
+  check(
+    destinations=names,
+    100,
+    healthy ^ ss_line(peer="127.0.0.1:9171", 200, 201)
+  )
+assert_equal(
+  list.map(fun (d) -> (d.status, d.bytes_sent), kept),
+  [("ok", null(200)), ("ok", null(100))]
+)
+
 # Unique ports work without DNS. Mixed starting and ok is degraded.
 let unique = ["tcp://a.invalid:9171", "tcp://b.invalid:9172"]
 let starting = ss_line(peer="192.0.2.11:9172", 0, 1)
