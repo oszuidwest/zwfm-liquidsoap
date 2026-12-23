@@ -106,6 +106,7 @@ end
 assert(controller_at(-100.0).correction_ppm() == -500.0)
 assert(controller_at(1.0).ratio() != 1.0)
 assert(controller_at(100.0).correction_ppm() == 500.0)
+assert(1. / controller_at(100.).ratio() <= 1.000500001)
 
 # A role change freezes a shift at the delay already reached, and an input on
 # air takes no new shift.
@@ -116,6 +117,7 @@ drift.update(1.)
 let frozen = drift.target()
 assert(frozen < 1. and drift.ratio() < 1.)
 drift.standby := {false}
+assert(abs(1. / drift.ratio() - 1.) < 0.000501)
 drift.update(frozen)
 drift.shift(-2., {true})
 assert(drift.target() == frozen and not drift.moving())
@@ -130,11 +132,34 @@ recovering.standby := {true}
 let level = ref(0.4)
 for i = 0 to 1200 do
   # A measured shift does not overwrite a recovery in progress.
-  if i == 100 then recovering.shift(0.5, {true}) end
+  if i == 65 then recovering.shift(0.5, {true}) end
   recovering.update(level())
   level := level() + 0.1 - 0.1 / recovering.ratio()
 
 end
 assert(abs(level() - 1.) < 0.25 and recovering.target() == 1.)
 
+# A drained input refills high while the input on air runs slow.
+let returning = studio_drift_controller(target=1.)
+for i = 1 to 10 do returning.update(1. - float(i) / 10.)  end
+returning.standby := {true}
+returning.follow := {-0.0003}
+for _ = 1 to 260 do returning.update(1.06)  end
+assert(abs(returning.correction_ppm() + 300.) < 0.1)
+returning.shift(0.008, {true})
+for _ = 1 to 10 do returning.update(1.068)  end
+assert(abs(returning.target() - 1.068) < 0.012)
+returning.standby := {false}
+returning.update(1.068)
+assert(returning.target() == 1. and returning.correction_ppm() == 500.)
+
+# The outgoing studio can be aligned well above or below the live target.
+def demoted(level) =
+  let d = studio_drift_controller(target=1.)
+  for _ = 1 to 500 do d.update(level)  end
+  d.standby := {true}
+  d.update(level)
+  assert(abs(d.target() - level) < 0.005 and not d.moving())
+end
+list.iter(demoted, [0.6, 1.4])
 shutdown()

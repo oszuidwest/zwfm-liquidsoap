@@ -83,42 +83,57 @@ end
 # PI controller on the buffer fill level. Kp = 2/tau and Ki = 1/tau^2 damp the
 # loop critically without the tau/10 level filter.
 def studio_drift_controller(~target) =
-  # The fill level jitters by tens of milliseconds, so the controller filters
-  # it and reacts slowly.
+  # Filter the bursty fill over 10 s. Keep on-air pitch changes under one cent.
   let tau = 100.0
   let dt = settings.frame.duration()
-
-  # input.srt runs on the sender's clock and buffer() does not absorb drift
-  # against ours, so playback is resampled. 500 ppm keeps the pitch change
-  # under one cent.
   let bound = 0.0005
+  let nominal = target
+  let follow = ref({null})
   let destination = ref((target, {false}))
   let target = ref(target)
   let filtered = ref(target())
   let integral = ref(0.0)
   let correction = ref(0.0)
+  let was_live = ref(false)
   let stepped = ref(false)
+  let travel = ref(0.)
   let standby = ref({false})
   let moving = {fst(destination()) != target()}
   let off_air = {getter.get(standby())}
-  let can_shift = {not moving() and off_air()}
   let limit = fun (t) -> max(0.5, min(2.0, t))
-  let max_step = 0.01 * dt # Slew at up to 1% off air.
+  let max_step = 0.1 * dt # Only the unheard input can change delay quickly.
+
+  def shift(delta, valid) =
+    if
+      not moving() and off_air()
+    then
+      target := limit(filtered())
+      destination := (limit(target() + delta), valid)
+    end
+  end
 
   def update(level) =
-    # Drift correction alone takes minutes to recover a large fill error. Off
-    # air, rebase at the filtered level and slew back instead.
+    let live = not off_air()
+
+    # Rebase before trim or recovery can undo the outgoing studio's alignment.
     if
-      abs(filtered() - target()) > 0.25 and can_shift()
+      was_live() and not live
     then
-      destination := (target(), {true})
-      target := limit(filtered())
+      shift(0., {true})
+    elsif
+      abs(filtered() - target()) > 0.25
+    then
+      shift(target() - limit(filtered()), {true})
     end
-    let current = target()
+
+    was_live := live
+
+    # An absolute target on air prevents delay accumulating across returns.
+    let current = live and not moving() ? nominal : target()
     let (wanted, valid) = destination()
     let next =
       if
-        wanted != current and not (off_air() and valid())
+        wanted != current and (live or not valid())
       then
         destination := (current, {true})
         current
@@ -126,39 +141,45 @@ def studio_drift_controller(~target) =
         max(current - max_step, min(current + max_step, wanted))
       end
     let step = next - current
+    travel := travel() + step
     stepped := step != 0.0
     target := next
     filtered := filtered() + step + (level - filtered()) * dt * 10.0 / tau
     let deviation = filtered() - next
     let wanted = 2.0 * deviation / tau + integral() / (tau * tau)
 
-    # Integrate only while unclamped, so a long slew at the limit does not
-    # overshoot.
-    if abs(wanted) < bound then integral := integral() + deviation * dt end
-    correction := max(-bound, min(bound, wanted)) - step / dt
+    # Freeze the integral while following the programme clock.
+    let peer = if live then null else getter.get(follow()) end
+    if
+      null.defined(peer) and filtered() == limit(filtered())
+    then
+      correction := null.get(peer) - step / dt
+    else
+      if abs(wanted) < bound then integral := integral() + deviation * dt end
+      correction := max(-bound, min(bound, wanted)) - step / dt
+    end
   end
 
+  # Selection can change between the last update and the next pull.
+  let rate = {abs(correction()) > bound and not off_air() ? 0. : correction()}
   def ratio() =
-    let stretch_ratio = 1.0 - correction()
+    let stretch_ratio = 1.0 / (1.0 + rate())
 
-    # stretch bypasses its resampler at exactly 1.0, which clicks when
-    # resampling resumes.
+    # Avoid a click when stretch resumes resampling after an exact 1.0.
     if stretch_ratio == 1.0 then 1.0 + 1e-12 else stretch_ratio end
   end
 
-  # Only a standby input moves. A shift or recovery in progress wins; the next
-  # measurement repeats a dropped request.
-  def shift(delta, valid) =
-    if can_shift() then destination := (limit(target() + delta), valid) end
-  end
   {
     update = update,
     ratio = ratio,
-    correction_ppm = {correction() * 1000000.0},
+    correction_ppm = {rate() * 1000000.0},
+    follow = follow,
+    rate = rate,
     shift = shift,
     standby = standby,
     target = {target()},
     moving = moving,
+    travel = {travel()},
     stepped = {stepped()}
   }
 end
@@ -253,8 +274,11 @@ def create_studio_input(~id, ~port) =
   studio.on_disconnect(synchronous=true, fun () -> mark("disconnected"))
 
   def update() =
-    # Trim startup bursts here. Keep the writer's overflow limit clear of seek().
-    let excess = buffer_seconds() - drift.target() - 0.25
+    drift.update(buffer_seconds())
+
+    # Allow for any valid standby fill on air, even with no peer.
+    let highest = getter.get(drift.standby()) ? drift.target() : 2.0
+    let excess = buffer_seconds() - highest - 0.25
     if
       excess > 0.0 and buffered.seek(excess) > 0.0
     then
@@ -262,18 +286,19 @@ def create_studio_input(~id, ~port) =
         "buffer trimmed"
       )
     end
-    drift.update(buffer_seconds())
   end
 
   # stretch also reads the ratio for remaining-duration queries, so the
   # controller advances here, once per frame.
   corrected.on_frame(synchronous=true, update)
-  let envelope =
-    rms.smooth(id="envelope_#{id}", duration=frame_duration(), corrected)
 
-  # Drain into the shared clock so a disconnected standby input's buffer expires
-  # and fallback stops treating it as ready.
-  output.dummy(id="drain_#{id}", fallible=true, register_telnet=false, envelope)
+  # Pad only the meter so a partial last frame cannot offset all later windows.
+  let envelope = rms(duration=frame_duration(), mksafe(corrected))
+  output.dummy(id="drain_#{id}", register_telnet=false, envelope)
+  def level() =
+    envelope.generate_frame()
+    envelope.rms()
+  end
 
   # Reused by GET /status and the local server command.
   def status() =
@@ -363,5 +388,9 @@ def create_studio_input(~id, ~port) =
         end
       end
   )
-  envelope.{drift = drift, changed = {changed()}}
+
+  # A partial last frame would delay the next source inside the radio switch.
+  let ready = {buffer_seconds() >= 2. * frame_duration()}
+  let full = source.available(id="full_#{id}", corrected, ready)
+  full.{rms = level, drift = drift, changed = {changed()}}
 end
