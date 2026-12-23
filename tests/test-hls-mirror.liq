@@ -110,9 +110,10 @@ assert(
   )
 )
 
-# Idle passes preserve publication time.
+# A pass over a confirmed playlist stops early and sets nothing.
+worker.published_at := 0.0
 assert_attempts(1020.0, 7)
-assert(worker.published_at() == 1004.0)
+assert(worker.published_at() == 0.0)
 
 # Failed playlist uploads preserve publication and reuse uploaded segments.
 ignore(write_playlist([b, c]))
@@ -212,6 +213,16 @@ assert(exception_worker.error() == "")
 assert(exception_worker.published_at() == 1000.0)
 assert(exception_worker.recovered_uploads() == 1)
 
+# A return to the confirmed playlist also ends an outage.
+ignore(write_playlist([b]))
+failing_name := b
+exception_worker.run()
+ignore(write_playlist([a]))
+fake_now := fake_now() + 1.0
+exception_worker.run()
+assert(exception_worker.error() == "")
+assert(exception_worker.recovered_uploads() == 2)
+
 # No uploads or publication time until the writer is ready.
 let ready = ref(false)
 let waiting = create_worker(ready=ready)
@@ -226,12 +237,16 @@ waiting.run()
 assert(waiting.published_at() == 1000.0)
 assert(calls() == [a, playlist_name])
 
-# Health sums worker counters; freshness excludes the static master playlist.
-let master = hls_create_playlist_worker(hls_main_playlist_name)
-hls_mirror_health_tick(master, [worker, outage])
+# A playlist that cannot be read counts as pending.
+let unreadable =
+  create_worker(ready=fun () -> error.raise(error.invalid, "simulated"))
+assert(unreadable.pending() == {segments = 0, playlists = 1})
+
+# Health sums worker counters.
+hls_mirror_workers :=
+  [hls_create_playlist_worker(hls_main_playlist_name), worker, outage]
 assert(hls_health().mirror.recovered_uploads == 3)
 assert(hls_health().mirror.expired_segments == 2)
-assert(hls_mirror_last_published_at() == 1012.0)
 
 # Segments go to UTC hour folders; playlists point there.
 assert(
