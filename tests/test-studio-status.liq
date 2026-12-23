@@ -281,4 +281,20 @@ for i = 1441 to 1620 do
 
 end
 assert(a.drift.moving())
+
+# After 88 s without a match, a pending jump still needs prompt retries.
+# At 100 ms per frame the last two checks are 5 s apart, below the 8 s poll.
+live := "studio_a"
+marked := 0
+let idle_a = studio({pulses([900, 1010, 1060])}, {true})
+let idle_b = studio({pulses([898, 1008, 1058])}, {true})
+align_studio_inputs(idle_a, idle_b, radio)
+for i = 1 to 1100 do
+  tick := i
+  getter.get(collect())
+  if list.mem(i, [900, 1000, 1050, 1100]) then getter.get(measure()) end
+  if i == 1050 then assert(not idle_b.drift.moving()) end
+
+end
+assert(idle_b.drift.moving())
 shutdown()

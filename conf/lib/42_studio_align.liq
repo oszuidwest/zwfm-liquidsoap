@@ -173,6 +173,7 @@ def align_studio_inputs(a, b, radio) =
       or learning()
       or since(tried()) >= 8.
       or (recent() and (tried() > accepted() or accepted() < moved()))
+      or (seen > accepted() and current(seen))
 
     # Start with 0.5 s. Four bins of edge protection leave ±460 ms for
     # acquisition and ±40 ms for verification. Slide past bad stretches.

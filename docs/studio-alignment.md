@@ -14,13 +14,13 @@ Liquidsoap skips audio when a standby buffer is more than 0.25 seconds above its
 
 ## Measurement
 
-Liquidsoap records a level every 20 ms, plus one for its second half, for both studios. The comparison uses levels 10 ms apart. It runs as one query on an in-memory SQLite database, which is part of Liquidsoap, because the same sums in the script language take about a hundred times as long.
+Liquidsoap measures stereo levels over each 20 ms frame and its last 10 ms. It reconstructs the first half and compares levels 10 ms apart in one query on an in-memory SQLite database, which is part of Liquidsoap. The script language is too slow for these sums.
 
-- The first search compares at least 0.5 seconds of programme and finds offsets up to 460 ms. While it fails, the window grows to 3 seconds. After five seconds without a match, the search covers almost 1 second either way.
-- While B plays, its earlier levels are kept, so a returning A can be compared at once. The first frame of A is skipped because it is only partly filled.
-- An offset above 3 ms moves the standby only after three measurements agree, or two when A has just returned. One false match therefore moves nothing.
-- While A waits, each check covers the last 0.4 to 0.8 seconds.
-- For 40 seconds after a gap or skip, it measures about every 2 seconds. After that, every 8 seconds.
+- The first search compares at least 0.5 seconds of programme and can detect offsets up to about 460 ms either way. While B plays, Liquidsoap keeps its recent levels. It skips A's first frame, which can be incomplete. The first check then needs about 1 second of fresh audio from A, including the search margin.
+- If the first search fails, the comparison grows to 3 seconds. After five seconds without progress, retries search almost 1 second either way.
+- An offset above 3 ms needs three agreeing readings before the standby moves, or two during initial acquisition while A waits. A smaller correction can follow a single reading.
+- Once a returning A is close, each check covers the last 0.4 to 0.8 seconds. A failed check is retried after 0.4 seconds, a wide search after 2 seconds.
+- With A on air, it measures about every 2 seconds for 40 seconds after a gap or skip, then every 8 seconds. A failed check or a possible jump is checked again sooner.
 
 A gap, skip or shift requires fresh audio from A, and an uncertain match never counts as aligned.
 
