@@ -98,6 +98,8 @@ jobs:
               echo "- **Status**: Updated; CI will publish the Docker image"
             elif [ "${{ steps.docker_check.outputs.available }}" = "false" ]; then
               echo "- **Status**: Docker image not yet published for latest version, will retry next run"
+            elif [ "${{ steps.current.outputs.version }}" != "${{ steps.latest.outputs.version }}" ]; then
+              echo "- **Status**: Current version is newer than the latest release, skipped"
             else
               echo "- **Status**: Already up to date"
             fi
