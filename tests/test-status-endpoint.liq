@@ -29,7 +29,7 @@ environment.set("HLS_BUNNY_ACCESS_KEY", "")
 dab_set_ack_status(
   [
     dab_destination_record(
-      metrics={...dab_no_metrics, tcp_state = null("ESTAB")},
+      conn={...dab_no_socket, tcp_state = null("ESTAB")},
       ack_age=0,
       "tcp://192.0.2.10:9171",
       "ok"

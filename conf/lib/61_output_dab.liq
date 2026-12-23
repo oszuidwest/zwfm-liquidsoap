@@ -52,17 +52,8 @@ def dab_edi_args(destinations) =
   list.map(fun (destination) -> "--edi=#{destination}", destinations)
 end
 
-let dab_no_metrics =
-  {
-    tcp_state = (null : string?),
-    bytes_sent = (null : int?),
-    bytes_acked = (null : int?),
-    send_queue_bytes = (null : int?),
-    unacked_segments = (null : int?),
-    retransmissions = (null : int?)
-  }
 let dab_no_socket =
-  {connection = "", address = "", port = "", metrics = dab_no_metrics}
+  {address = "", port = "", tcp_state = (null : string?), metrics = null}
 
 # ODR-AudioEnc only connects over IPv4, so a peer is always address:port.
 def dab_parse_encoder_sockets(ss_output) =
@@ -70,26 +61,26 @@ def dab_parse_encoder_sockets(ss_output) =
     let [state, _, queue, local, peer, ..._] = r/ +/.split(line)
     let [address, port] = r/:/.split(peer)
     def counter(pattern) =
-      null(int_of_string(list.assoc(default="0", 1, pattern.exec(line))))
+      int_of_string(list.assoc(default="0", 1, pattern.exec(line)))
     end
     {
-      connection = state == "ESTAB" ? "#{local}>#{peer}" : "",
       address = address,
       port = port,
+      tcp_state = null(state),
       metrics =
         if
           state == "ESTAB"
         then
           {
-            tcp_state = null(state),
+            connection = "#{local}>#{peer}",
             bytes_sent = counter(r/ bytes_sent:(\d+)/),
             bytes_acked = counter(r/ bytes_acked:(\d+)/),
-            send_queue_bytes = null(int_of_string(queue)),
+            send_queue_bytes = int_of_string(queue),
             unacked_segments = counter(r/ unacked:(\d+)/),
             retransmissions = counter(r/ retrans:\d+\/(\d+)/)
           }
         else
-          {...dab_no_metrics, tcp_state = null(state)}
+          null
         end
     }
   end
@@ -118,7 +109,7 @@ def dab_read_encoder_sockets(
 end
 
 def dab_destination_record(
-  ~metrics=dab_no_metrics,
+  ~conn=dab_no_socket,
   ~ack_age=null,
   ~failure=null,
   destination,
@@ -127,13 +118,13 @@ def dab_destination_record(
   {
     destination = destination,
     status = status,
-    tcp_state = metrics.tcp_state,
+    tcp_state = conn.tcp_state,
     ack_age_seconds = (ack_age : int?),
-    bytes_sent = metrics.bytes_sent,
-    bytes_acked = metrics.bytes_acked,
-    send_queue_bytes = metrics.send_queue_bytes,
-    unacked_segments = metrics.unacked_segments,
-    retransmissions = metrics.retransmissions,
+    bytes_sent = conn.metrics?.bytes_sent,
+    bytes_acked = conn.metrics?.bytes_acked,
+    send_queue_bytes = conn.metrics?.send_queue_bytes,
+    unacked_segments = conn.metrics?.unacked_segments,
+    retransmissions = conn.metrics?.retransmissions,
     error = (failure : string?)
   }
 end
@@ -163,16 +154,17 @@ def dab_find_socket(sockets, hostname, port, shared_port) =
     end
   list.find(
     default=list.hd(default=dab_no_socket, sockets),
-    fun (conn) -> conn.connection != "",
+    fun (conn) -> null.defined(conn.metrics),
     sockets
   )
 end
 
 def dab_check_tcp_destination(now, conn, destination) =
-  let {connection, metrics} = conn
+  let metrics = conn.metrics
+  let connection = metrics?.connection ?? ""
   let connected = connection != ""
-  let sent = null.get(default=0, metrics.bytes_sent)
-  let acked = null.get(default=0, metrics.bytes_acked)
+  let sent = metrics?.bytes_sent ?? 0
+  let acked = metrics?.bytes_acked ?? 0
   let initial = {connection = connection, acked = 0, since = now}
   let previous = list.assoc(default=initial, destination, dab_ack_progress())
 
@@ -204,7 +196,7 @@ def dab_check_tcp_destination(now, conn, destination) =
     then
       (
         "down",
-        null.defined(metrics.tcp_state) ? "tcp_not_established" : "no_socket"
+        null.defined(conn.tcp_state) ? "tcp_not_established" : "no_socket"
       )
     elsif
       proven and age <= DAB_ACK_WARN_SECONDS
@@ -214,7 +206,7 @@ def dab_check_tcp_destination(now, conn, destination) =
       (age <= DAB_ACK_DOWN_SECONDS ? "degraded" : "down", "ack_stalled")
     end
   dab_destination_record(
-    metrics=metrics,
+    conn=conn,
     ack_age=connected ? null(age) : null,
     failure=failure,
     destination,
@@ -266,11 +258,9 @@ def dab_destination_problems(destinations) =
     separator="; ",
     list.filter_map(
       fun (d) ->
-        null.map(
-          fun (code) ->
-            "#{d.destination} #{d.status} (#{code})",
-          d.error
-        ),
+        null.defined(d.error)
+          ? "#{d.destination} #{d.status} (#{d.error})"
+          : null,
       destinations
     )
   )

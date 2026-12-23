@@ -211,6 +211,11 @@ assert(dab_ack_status().status == "ok")
 # Per-destination errors leave the aggregate error null.
 dab_set_ack_status(mixed_records)
 assert(
+  dab_destination_problems(mixed_records) ==
+    "tcp://192.0.2.20:9175 down (no_socket); tcp://192.0.2.30:9177 degraded \
+     (ack_stalled)"
+)
+assert(
   dab_status_text() ==
     "degraded\ntcp://192.0.2.20:9175 down no_socket\ntcp://192.0.2.30:9177 \
      degraded ack_stalled ack_age=7s bytes_sent=300 bytes_acked=200 \
