@@ -132,7 +132,12 @@ recovering.standby := {true}
 let level = ref(0.4)
 for i = 0 to 1200 do
   # A measured shift does not overwrite a recovery in progress.
-  if i == 65 then recovering.shift(0.5, {true}) end
+  if
+    i == 56
+  then
+    assert(recovering.moving())
+    recovering.shift(0.5, {true})
+  end
   recovering.update(level())
   level := level() + 0.1 - 0.1 / recovering.ratio()
 
@@ -168,7 +173,6 @@ let tick = ref(0)
 let clock = fun (_) -> {ticks = tick}
 let collect = ref(fun () -> ())
 let measure = ref(fun () -> ())
-let thread.pause = fun (_) -> ()
 let thread.run = fun (~fast, ~every, f) -> measure := f
 %include "../conf/lib/42_studio_align.liq"
 
@@ -182,27 +186,54 @@ let radio =
     on_frame = fun (~synchronous, ~before, f) -> collect := f
   }
 
-# At 100 ms per frame, B lags by 400 ms, then by 0.5 ms on confirmation.
-let pulse = fun (i) -> if tick() == i then 1. else 0. end
-def studio(level) =
+def observe(checks) =
+  getter.get(collect())
+  if list.mem(tick(), checks) then getter.get(measure()) end
+end
+
+def studio(level, ~ready={true}, ~changed={0}) =
   {
     drift = studio_drift_controller(target=1.),
-    changed = {0},
-    is_ready = {true},
-    rms = level
+    changed = changed,
+    is_ready = ready,
+    rms =
+      {
+        let v = level()
+        ((v, v), (v, v))
+      }
   }
 end
-let shared = {pulse(500) + pulse(800) + pulse(1200)}
-let a = studio({pulse(120) + shared()})
-let b = studio({pulse(124) + shared() + 0.01 * pulse(501)})
+
+# At 100 ms per frame, B lags by 400 ms, then by 0.5 ms on confirmation.
+# A returns after tick 100. A change to B just after collection invalidates
+# its older margin at 151. Checks at 200 and 225 use disjoint A samples.
+let pulses = fun (ticks) -> if list.mem(tick(), ticks) then 1. else 0. end
+let shared = {pulses([280, 310, 340, 370, 640, 1040])}
+let a =
+  studio(
+    ready={tick() > 100 and tick() != 1500},
+    {
+      shared() + pulses([110, 160, 190, 1122, 1232, 1342, 1510, 1560]) +
+        3. * pulses([1501])
+    }
+  )
+let b =
+  studio(
+    changed={tick() > 100 ? 100 : 0},
+    {
+      shared() + pulses([114, 164, 194, 1120, 1230, 1340, 1512, 1562]) +
+        0.02 * pulses([371])
+    }
+  )
 align_studio_inputs(a, b, radio)
-for i = 1 to 601 do
+for i = 1 to 381 do
   tick := i
   a.drift.update(a.drift.target())
   b.drift.update(1.)
-  getter.get(collect())
-  if i == 251 or i == 600 then getter.get(measure()) end
-  if i == 600 then assert(radio.held() >= 0) end
+  observe([151, 200, 225, 295, 320, 350, 380])
+  if i == 200 then assert(not a.drift.moving()) end
+  if i == 225 then assert(a.drift.moving() and a.drift.travel() == 0.) end
+  if i <= 380 then assert(radio.held() >= 0) end
 
 end
 assert(radio.held() < 0 and abs(a.drift.travel() - 0.4) < 0.001)
@@ -210,17 +241,52 @@ live := "studio_a"
 a.drift.update(1.4)
 b.drift.update(1.)
 
-# The 38.4 s baseline adds about 13 ppm, excluding the deliberate move.
+# The 20 s floor adds about 25 ppm, excluding the deliberate move.
 assert(a.drift.correction_ppm() == 500.)
-assert(abs(b.drift.correction_ppm() - 513.) < 1.)
+assert(abs(b.drift.correction_ppm() - 525.) < 1.)
 
 # Compress the drain 20x and let the fill filter settle before follow expires.
 for i = 1 to 700 do
-  tick := 601 + i
+  tick := 381 + i
   b.drift.update(max(0.6, 1. - float(i) * 0.001))
-  getter.get(collect())
-  if i == 300 or i == 700 then getter.get(measure()) end
+  observe([681, 1081])
 
 end
 assert(b.drift.travel() == 0. and abs(b.drift.target() - 0.6) < 0.01)
+
+# A 200 ms jump moves B after three readings and never changes the clock rate.
+let rate = b.drift.correction_ppm()
+for i = 1082 to 1440 do
+  tick := i
+  b.drift.update(b.drift.target())
+  observe([1190, 1300, 1410])
+  if i == 1300 then assert(not b.drift.moving()) end
+
+end
+assert(abs(b.drift.travel() - 0.2) < 0.001)
+assert(abs(b.drift.correction_ppm() - rate) < 1.)
+
+# The partly filled first frame of a returning A never joins a window.
+live := "studio_b"
+for i = 1441 to 1620 do
+  tick := i
+  a.drift.update(a.drift.target())
+  observe([1570, 1620])
+
+end
+assert(a.drift.moving())
+
+# After 88 s without a match, a pending jump still needs prompt retries.
+# At 100 ms per frame the last two checks are 5 s apart, below the 8 s poll.
+live := "studio_a"
+let idle_a = studio({pulses([900, 1010, 1060])})
+let idle_b = studio({pulses([898, 1008, 1058])})
+align_studio_inputs(idle_a, idle_b, radio)
+for i = 1 to 1100 do
+  tick := i
+  observe([900, 1000, 1050, 1100])
+  if i == 1050 then assert(not idle_b.drift.moving()) end
+
+end
+assert(idle_b.drift.moving())
 shutdown()
