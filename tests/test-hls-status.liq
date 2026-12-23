@@ -97,18 +97,6 @@ assert(hls_health().mirror.error == "stalled")
 hls_mirror_workers := [stale_worker, current_worker]
 assert(hls_health().mirror.status == "ok")
 
-# An exception in a worker costs only the pending counts.
-def raise_pending() =
-  error.raise(error.invalid, "simulated")
-end
-hls_mirror_workers :=
-  [newest_worker, {...oldest_worker, pending = raise_pending}]
-let raised = hls_health().mirror
-assert(raised.error == "upload_failed")
-assert(null.defined(raised.published_age_seconds))
-assert(raised.pending_segments == 0)
-hls_mirror_workers := [current_worker, current_worker]
-
 # Exceptions do not leave a guarded task, so its thread keeps running.
 let failing_task =
   hls_guard_task("test", fun () -> error.raise(error.invalid, "simulated"))

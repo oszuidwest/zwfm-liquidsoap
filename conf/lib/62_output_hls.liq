@@ -280,18 +280,7 @@ def hls_health() =
     hls_progress_age(
       hls_oldest(list.map(fun (w) -> w.published_at(), list.tl(workers)))
     )
-
-  # An exception here must not break GET /status.
-  let pending =
-    try
-      list.map(fun (w) -> w.pending(), workers)
-    catch err do
-      hls_log(
-        2,
-        "HLS mirror health error: #{err.kind}: #{err.message}"
-      )
-      []
-    end
+  let pending = list.map(fun (w) -> w.pending(), workers)
 
   let hls_dir_present = file.is_directory(HLS_DIR)
   let local_file_names =
@@ -420,16 +409,20 @@ def hls_create_playlist_worker(
     )
   end
 
+  # A successful pass confirmed everything in the playlist.
+  def confirmed(content) =
+    content == synced_playlist() and failed_passes() == 0
+  end
+
   # Sample the live window even during uploads.
   def pending() =
     let content = read_playlist()
+    let names =
+      if confirmed(content) then [] else hls_playlist_segment_names(content) end
     {
       segments =
         list.length(
-          list.filter(
-            fun (s) -> not list.mem(s, synced_segments()),
-            hls_playlist_segment_names(content)
-          )
+          list.filter(fun (s) -> not list.mem(s, synced_segments()), names)
         ),
       playlists =
         if content != "" and content == synced_playlist() then 0 else 1 end
@@ -439,10 +432,8 @@ def hls_create_playlist_worker(
   def pass() =
     let content = read_playlist()
 
-    # A successful pass confirmed everything in the playlist, so skip it until
-    # it changes.
     if
-      content != "" and (content != synced_playlist() or failed_passes() > 0)
+      content != "" and not confirmed(content)
     then
       let required = hls_playlist_segment_names(content)
       list.iter(
