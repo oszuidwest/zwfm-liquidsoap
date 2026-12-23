@@ -208,7 +208,7 @@ end
 # A returns after tick 100. A change to B just after collection invalidates
 # its older margin at 151. Checks at 200 and 225 use disjoint A samples.
 let pulses = fun (ticks) -> if list.mem(tick(), ticks) then 1. else 0. end
-let shared = {pulses([280, 310, 340, 370, 640, 1040])}
+let shared = {pulses([280, 310, 340, 370, 640, 830, 1040])}
 let a =
   studio(
     ready={tick() > 100 and tick() != 1500},
@@ -222,7 +222,8 @@ let b =
     changed={tick() > 100 ? 100 : 0},
     {
       shared() + pulses([114, 164, 194, 1120, 1230, 1340, 1512, 1562]) +
-        0.02 * pulses([371])
+        0.02 * pulses([371]) +
+        0.114 * pulses([831])
     }
   )
 align_studio_inputs(a, b, radio)
@@ -246,10 +247,11 @@ assert(a.drift.correction_ppm() == 500.)
 assert(abs(b.drift.correction_ppm() - 525.) < 1.)
 
 # Compress the drain 20x and let the fill filter settle before follow expires.
+# One false match just above 3 ms at tick 880 moves nothing and teaches nothing.
 for i = 1 to 700 do
   tick := 381 + i
   b.drift.update(max(0.6, 1. - float(i) * 0.001))
-  observe([681, 1081])
+  observe([681, 880, 1081])
 
 end
 assert(b.drift.travel() == 0. and abs(b.drift.target() - 0.6) < 0.01)
