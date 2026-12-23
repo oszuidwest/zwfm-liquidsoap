@@ -417,13 +417,12 @@ def hls_create_playlist_worker(
     let content = read_playlist()
     let names =
       content == confirmed() ? [] : hls_playlist_segment_names(content)
+    let published = synced_playlist()
+    let uploaded = synced_segments()
     {
       segments =
-        list.length(
-          list.filter(fun (s) -> not list.mem(s, synced_segments()), names)
-        ),
-      playlists =
-        if content != "" and content == synced_playlist() then 0 else 1 end
+        list.length(list.filter(fun (s) -> not list.mem(s, uploaded), names)),
+      playlists = if content != "" and content == published then 0 else 1 end
     }
   end
 
