@@ -374,7 +374,7 @@ def dab_status_text() =
   )
 end
 
-def dab_ack_monitor_tick(~command=dab_ss_command) =
+def dab_ack_monitor_tick(~read={dab_read_encoder_sockets(dab_ss_command)}) =
   if
     dab_ack_monitor_running()
   then
@@ -382,7 +382,7 @@ def dab_ack_monitor_tick(~command=dab_ss_command) =
       dab_set_ack_status(
         dab_check_destinations(
           int_of_float(time()),
-          dab_read_encoder_sockets(command),
+          read(),
           dab_destination_urls(DAB_EDI_DESTINATIONS)
         )
       )

@@ -170,7 +170,11 @@ dab_ack_monitor_running := true
 dab_ack_progress := []
 def tick(command) =
   dab_ack_monitor_tick(
-    command="read -r _; #{command}"
+    read={
+      dab_read_encoder_sockets(
+        "read -r _; #{command}"
+      )
+    }
   )
 end
 tick("false")
@@ -196,9 +200,16 @@ assert(
 tick("false")
 tick("true")
 assert(list.hd(dab_ack_status().destinations).error == null("no_socket"))
-dab_ack_monitor_running := false
+
+# Shutdown interrupts a running check. Neither that check nor a later one counts.
 tick(success)
-assert(dab_ack_status().status == "down")
+def interrupted() =
+  dab_ack_monitor_running := false
+  error.raise(error.failure, "interrupted")
+end
+dab_ack_monitor_tick(read=interrupted)
+tick("true")
+assert(dab_ack_status().status == "ok")
 
 # Per-destination errors leave the aggregate error null.
 dab_set_ack_status(mixed_records)
