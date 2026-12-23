@@ -248,16 +248,17 @@ assert(abs(b.drift.correction_ppm() - 525.) < 1.)
 
 # Compress the drain 20x and let the fill filter settle before follow expires.
 # One false match just above 3 ms at tick 880 moves nothing and teaches nothing.
+let rate = ref(0.)
 for i = 1 to 700 do
   tick := 381 + i
   b.drift.update(max(0.6, 1. - float(i) * 0.001))
+  if tick() == 880 then rate := b.drift.correction_ppm() end
   observe([681, 880, 1081])
 
 end
 assert(b.drift.travel() == 0. and abs(b.drift.target() - 0.6) < 0.01)
 
 # A 200 ms jump moves B after three readings and never changes the clock rate.
-let rate = b.drift.correction_ppm()
 for i = 1082 to 1440 do
   tick := i
   b.drift.update(b.drift.target())
@@ -266,7 +267,7 @@ for i = 1082 to 1440 do
 
 end
 assert(abs(b.drift.travel() - 0.2) < 0.001)
-assert(abs(b.drift.correction_ppm() - rate) < 1.)
+assert(abs(b.drift.correction_ppm() - rate()) < 1.)
 
 # The partly filled first frame of a returning A never joins a window.
 live := "studio_b"
