@@ -29,8 +29,7 @@ end
 let fake_now = ref(1004.0)
 let calls = ref([])
 let messages = ref([])
-let fail_files = ref(false)
-let fail_playlist = ref(false)
+let failing_name = ref("")
 let upload_hook = ref(fun () -> ())
 
 def report(_, message) =
@@ -44,10 +43,11 @@ def has_message(part) =
   )
 end
 
-def fake_put(name, fail, on_error) =
+def fake_put(name, on_error) =
   calls := [...calls(), name]
   let hook = upload_hook()
   hook()
+  let fail = name == failing_name()
   if
     fail
   then
@@ -65,9 +65,8 @@ def create_worker(~ready={true}) =
     ready=ready,
     now=fake_now,
     put_file=fun (local_path, ~on_error) ->
-      fake_put(path.basename(local_path), fail_files(), on_error),
-    put_data=fun (name, _, ~on_error) ->
-      fake_put(name, fail_playlist(), on_error),
+      fake_put(path.basename(local_path), on_error),
+    put_data=fun (name, _, ~on_error) -> fake_put(name, on_error),
     report=report
   )
 end
@@ -90,29 +89,26 @@ assert(null.get(generated_time) <= time())
 # Retries back off 1, 2, 4, 4 seconds; segments must upload before the playlist.
 let first = write_playlist([a, b])
 let worker = create_worker()
-fail_files := true
-worker.run()
+failing_name := a
+def assert_attempts(at, count) =
+  fake_now := at
+  worker.run()
+  assert(list.length(calls()) == count)
+end
+assert_attempts(1004.0, 1)
 assert(calls() == [a])
 assert(worker.pending() == {segments = 2, playlists = 1})
 assert(worker.published_at() == null)
-worker.run()
-assert(calls() == [a])
-fake_now := 1005.0
-worker.run()
-fake_now := 1006.0
-worker.run()
-assert(list.length(calls()) == 2)
-fake_now := 1007.0
-worker.run()
-fake_now := 1010.0
-worker.run()
-assert(list.length(calls()) == 3)
-fake_now := 1011.0
-worker.run()
-assert(list.length(calls()) == 4)
+assert_attempts(1004.0, 1)
+assert_attempts(1005.0, 2)
+assert_attempts(1006.0, 2)
+assert_attempts(1007.0, 3)
+assert_attempts(1010.0, 3)
+assert_attempts(1011.0, 4)
+assert_attempts(1014.0, 4)
 assert(has_message("failed_passes=4"))
 assert(worker.error() == "upload_failed")
-fail_files := false
+failing_name := ""
 fake_now := 1015.0
 worker.run()
 assert(calls() == [a, a, a, a, a, b, playlist_name])
@@ -135,13 +131,13 @@ assert(list.length(calls()) == 7)
 
 # Failed playlist uploads preserve publication and reuse uploaded segments.
 ignore(write_playlist([b, c]))
-fail_playlist := true
+failing_name := playlist_name
 calls := []
 worker.run()
 assert(calls() == [c, playlist_name])
 assert(worker.synced_playlist() == first)
 assert(worker.pending() == {segments = 0, playlists = 1})
-fail_playlist := false
+failing_name := ""
 fake_now := 1021.0
 
 # Pending counts follow the live window during a slow playlist upload.
@@ -168,7 +164,7 @@ let previous = write_playlist([a])
 let outage = create_worker()
 outage.run()
 ignore(write_playlist([b, c]))
-fail_files := true
+failing_name := b
 calls := []
 outage.run()
 for _ = 1 to 20 do
@@ -190,7 +186,7 @@ outage.run()
 assert(outage.error() == "upload_failed")
 assert(outage.recovered_uploads() == 0)
 ignore(write_playlist([d]))
-fail_files := false
+failing_name := ""
 fake_now := fake_now() + 4.0
 calls := []
 outage.run()
@@ -218,16 +214,15 @@ assert(exception_worker.published_at() == null)
 upload_hook := fun () -> ()
 
 # An outage counts once, whatever failed during it.
-fail_files := true
+failing_name := a
 fake_now := fake_now() + 1.0
 exception_worker.run()
 assert(exception_worker.error() == "upload_failed")
-fail_files := false
-fail_playlist := true
+failing_name := playlist_name
 fake_now := fake_now() + 2.0
 exception_worker.run()
 assert(exception_worker.recovered_uploads() == 0)
-fail_playlist := false
+failing_name := ""
 fake_now := fake_now() + 4.0
 exception_worker.run()
 assert(exception_worker.error() == "")
