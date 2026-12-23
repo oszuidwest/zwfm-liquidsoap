@@ -144,8 +144,9 @@ assert_equal(
   [("ok", null(200)), ("ok", null(100))]
 )
 
-# Unique ports work without DNS. Mixed starting and ok is degraded.
-let unique = ["tcp://a.invalid:9171", "tcp://b.invalid:9172"]
+# Unique ports work without DNS, also with a leading zero. Mixed starting and ok
+# is degraded.
+let unique = ["tcp://a.invalid:9171", "tcp://b.invalid:09172"]
 let starting = ss_line(peer="192.0.2.11:9172", 0, 1)
 assert(statuses(unique, healthy ^ starting) == ("degraded", ["ok", "starting"]))
 assert(statuses(unique, "") == ("down", ["down", "down"]))

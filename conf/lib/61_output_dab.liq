@@ -226,7 +226,7 @@ end
 
 def dab_check_destinations(now, sockets, destinations) =
   def parse(destination) =
-    let parts = r/^tcp:\/\/(.+):(\d{1,5})$/.exec(destination)
+    let parts = r/^tcp:\/\/(.+):0*(\d{1,5})$/.exec(destination)
     (destination, parts[1], parts[2])
   end
   let targets = list.map(parse, destinations)
