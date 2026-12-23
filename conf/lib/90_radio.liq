@@ -67,54 +67,31 @@ def register_radio_commands(s, active_source, ~sources) =
 end
 
 # Build the main radio source from a list of named sources in priority order
-# Creates fallback chain, switch with force support, and registers server commands
+# Creates one switch with force support and registers the server commands
 # Returns the wired radio source
 def create_radio(~sources, ~standby) =
-  # Build auto fallback chain from source priority order. While held is 0 or
-  # more, an available standby input comes first.
+  # A forced source leaves only itself. While held is 0 or more, automatic
+  # selection puts an available standby input first.
   let held = ref(-1)
-  let entries = list.map(fun ((_, src)) -> ({true}, src), sources)
-  let auto_fallback =
-    switch(
-      id="auto_fallback",
-      track_sensitive=false,
-      list.add(({held() >= 0}, standby), entries)
-    )
-
-  # Build switch entries: one force predicate per source + auto fallback
-  let forced_entries =
+  let entries =
     list.map(
-      fun (item) ->
-        begin
-          let (name, src) = item
-          ({should_use_source(name)}, src)
-        end,
+      fun ((name, src)) -> ({is_auto_mode() or should_use_source(name)}, src),
       sources
     )
   let radio =
     switch(
       id="radio_prod",
       track_sensitive=false,
-      list.append(forced_entries, [({is_auto_mode()}, auto_fallback)])
+      list.add(({is_auto_mode() and held() >= 0}, standby), entries)
     )
 
-  # Ask the native switch/fallback operators which branch they selected. This
-  # remains accurate when a requested forced source is unavailable.
+  # Ask the switch which source it selected. This remains accurate when a
+  # requested forced source is unavailable.
   let names_by_id =
     list.map(fun ((name, src)) -> (source.id(src), name), sources)
   def active_source() =
-    let selected = radio.selected()
-    let selected =
-      if
-        null.defined(selected)
-        and source.id(null.get(selected)) == source.id(auto_fallback)
-      then
-        auto_fallback.selected()
-      else
-        selected
-      end
     null.case(
-      selected,
+      radio.selected(),
       {"unknown"},
       fun (s) -> list.assoc(default="unknown", source.id(s), names_by_id)
     )
@@ -127,4 +104,22 @@ def create_radio(~sources, ~standby) =
   register_http_endpoints(radio, active_source, sources=sources)
 
   radio.{active_source = active_source, held = held}
+end
+
+# Studio A first, then B, then the emergency fallback. B waits for a returning A
+# to be aligned.
+def create_studio_radio() =
+  let studio_a = create_studio_input(id="studio_a", port=SRT_PORT_PRIMARY)
+  let studio_b = create_studio_input(id="studio_b", port=SRT_PORT_SECONDARY)
+  let radio =
+    create_radio(
+      standby=studio_b,
+      sources=[
+        ("studio_a", studio_a),
+        ("studio_b", studio_b),
+        ("fallback", emergency_fallback)
+      ]
+    )
+  align_studio_inputs(studio_a, studio_b, radio)
+  radio
 end

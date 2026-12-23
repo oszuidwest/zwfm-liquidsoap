@@ -9,24 +9,16 @@ def output_icecast_stream(
   ~description,
   ~mount,
   ~audio_source,
-  ~icecast_host=null,
-  ~icecast_port=null,
-  ~icecast_user=null,
-  ~icecast_password=null,
-  ~stream_name=null
+  ~icecast_host=ICECAST_HOST,
+  ~icecast_port=ICECAST_PORT,
+  ~icecast_user="source",
+  ~icecast_password=ICECAST_SOURCE_PASSWORD
 ) =
-  # Resolve null overrides from station defaults.
-  let actual_host = icecast_host ?? ICECAST_HOST
-  let actual_port = icecast_port ?? ICECAST_PORT
-  let actual_user = icecast_user ?? "source"
-  let actual_password = icecast_password ?? ICECAST_SOURCE_PASSWORD
-  let actual_name = stream_name ?? STATION_NAME
-
   # Include the host to disambiguate identical mounts in clock warnings.
   def slug(s) =
     string.replace(pattern="[^A-Za-z0-9]+", (fun (_) -> "_"), s)
   end
-  let stream_id = "icecast_#{slug(mount)}_#{slug(actual_host)}"
+  let stream_id = "icecast_#{slug(mount)}_#{slug(icecast_host)}"
 
   # Isolate this output in its own clock domain.
   let clocked_source = mksafe(buffer(id="buf_#{stream_id}", audio_source))
@@ -36,12 +28,12 @@ def output_icecast_stream(
     output.icecast(
       id=stream_id,
       format,
-      host=actual_host,
-      port=actual_port,
-      user=actual_user,
-      password=actual_password,
+      host=icecast_host,
+      port=icecast_port,
+      user=icecast_user,
+      password=icecast_password,
       mount=mount,
-      name=actual_name,
+      name=STATION_NAME,
       description=description,
       clocked_source
     )
@@ -51,8 +43,8 @@ def output_icecast_stream(
   def health() =
     {
       id = stream_id,
-      host = actual_host,
-      port = actual_port,
+      host = icecast_host,
+      port = icecast_port,
       mount = mount,
       connected = connected()
     }
@@ -61,6 +53,66 @@ def output_icecast_stream(
   icecast_output_health_providers :=
     list.append(icecast_output_health_providers(), [health])
   icecast_output
+end
+
+# AAC-LC for the public streams and the Dutch Media Exchange.
+def icecast_aac(bitrate) =
+  %fdkaac(
+    channels = 2,
+    samplerate = 48000,
+    bitrate = bitrate,
+    afterburner = true,
+    aot = 'mpeg4_aac_lc',
+    transmux = 'adts'
+  )
+end
+
+# The three streams every station offers its listeners.
+def output_public_streams(audio_source) =
+  output_icecast_stream(
+    format=%ffmpeg(
+      format = "mp3",
+      %audio(
+        codec = "libmp3lame",
+        b = "#{ICECAST_BITRATE_MP3}k",
+        ar = 48000,
+        ac = 2
+      )
+    ),
+    description="Hoge Kwaliteit Stream (#{ICECAST_BITRATE_MP3}kbit MP3)",
+    mount=ICECAST_MOUNT_MP3,
+    audio_source=audio_source
+  )
+  output_icecast_stream(
+    format=icecast_aac(ICECAST_BITRATE_AAC_LOW),
+    description="Mobile Stream (#{ICECAST_BITRATE_AAC_LOW}kbit AAC)",
+    mount=ICECAST_MOUNT_AAC_LOW,
+    audio_source=audio_source
+  )
+  output_icecast_stream(
+    format=icecast_aac(ICECAST_BITRATE_AAC_HIGH),
+    description="Transport Stream (#{ICECAST_BITRATE_AAC_HIGH}kbit AAC)",
+    mount=ICECAST_MOUNT_AAC_HIGH,
+    audio_source=audio_source
+  )
+end
+
+# Dutch Media Exchange: one stream to two ingestion points.
+def output_dme_streams(audio_source) =
+  def send(point) =
+    let setting = fun (key) -> environment.get("DME_#{point}_#{key}")
+    output_icecast_stream(
+      format=icecast_aac(ICECAST_BITRATE_AAC_HIGH),
+      description="",
+      mount=environment.get("DME_MOUNT_POINT"),
+      icecast_host=setting("HOST"),
+      icecast_port=int_of_string(setting("PORT")),
+      icecast_user=setting("USER"),
+      icecast_password=setting("PASSWORD"),
+      audio_source=audio_source
+    )
+  end
+  list.iter(send, ["PRIMARY", "SECONDARY"])
 end
 
 # Keep this after the factory so Liquidsoap infers complete provider records.
