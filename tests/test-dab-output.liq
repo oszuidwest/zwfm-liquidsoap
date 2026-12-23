@@ -88,6 +88,10 @@ expect(114, stuck, "down", "ESTAB", 14, "ack_stalled")
 expect(115, ss_line(200, 201), "ok", "ESTAB", 0, null)
 expect(116, "", "down", null, null, "no_socket")
 
+# A lower counter on the same ports is a new connection.
+expect(117, ss_line(100, 1), "starting", "ESTAB", 0, null)
+expect(118, ss_line(200, 201), "ok", "ESTAB", 0, null)
+
 # A new connection gets its own grace. The handshake byte is not data.
 let handshake = ss_line(local_port=42000, 100, 1)
 expect(200, handshake, "starting", "ESTAB", 0, null)

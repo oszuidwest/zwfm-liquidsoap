@@ -177,22 +177,20 @@ end
 def dab_check_tcp_destination(now, conn, destination) =
   let {connection, metrics} = conn
   let connected = connection != ""
-  let initial = {connection = connection, acked = 0, since = now}
-  let previous = list.assoc(default=initial, destination, dab_ack_progress())
-  let previous =
-    if
-      previous.since > now or (connected and previous.connection != connection)
-    then
-      initial
-    else
-      previous
-    end
   let sent = null.get(default=0, metrics.bytes_sent)
   let acked = null.get(default=0, metrics.bytes_acked)
+  let initial = {connection = connection, acked = 0, since = now}
+  let previous = list.assoc(default=initial, destination, dab_ack_progress())
+
+  # A lower counter means a new connection that got the same ports.
+  let reconnected =
+    connected and (previous.connection != connection or acked < previous.acked)
+  let previous =
+    if previous.since > now or reconnected then initial else previous end
   let progress =
     if
       # The handshake alone already counts as one acknowledged byte.
-      sent > 0 and acked > 1 and acked != previous.acked
+      sent > 0 and acked > max(1, previous.acked)
     then
       {...previous, acked = acked, since = now}
     else
