@@ -318,21 +318,6 @@ def hls_health() =
   }
 end
 
-def hls_read_playlist_snapshot(local_path) =
-  try
-    {name = path.basename(local_path), content = file.contents(local_path)}
-  catch err do
-    log(
-      label="hls",
-      "Skipping HLS playlist snapshot for #{local_path}: #{err.kind}: #{
-        err.message
-      }",
-      level=2
-    )
-    null
-  end
-end
-
 def hls_playlist_segment_names(content) =
   list.filter_map(
     fun (line) ->
@@ -344,11 +329,6 @@ def hls_playlist_segment_names(content) =
   )
 end
 
-def hls_start_worker(every, worker) =
-  thread.run(fast=false, delay=every, every=every, worker.run)
-  worker
-end
-
 # Isolate each playlist and publish it only after its segments.
 def hls_create_playlist_worker(
   name,
@@ -356,8 +336,7 @@ def hls_create_playlist_worker(
   ~now=fun () -> time(),
   ~put_file=hls_put_file,
   ~put_data=hls_put_data,
-  ~report=hls_log,
-  ~retry_delay_max=hls_publication_retry_delay_max
+  ~report=hls_log
 ) =
   let synced_segments = ref([])
   let synced_playlist = ref("")
@@ -369,14 +348,25 @@ def hls_create_playlist_worker(
   let failed_passes = ref(0)
   let retry_at = ref(0.0)
 
-  def read_snapshot() =
+  # Empty while there is no playlist to publish.
+  def read_playlist() =
     let local_path = "#{HLS_DIR}/#{name}"
-    if
-      ready() and file.exists(local_path)
-    then
-      hls_read_playlist_snapshot(local_path)
-    else
-      null
+    try
+      if
+        ready() and file.exists(local_path)
+      then
+        file.contents(local_path)
+      else
+        ""
+      end
+    catch err do
+      report(
+        2,
+        "Skipping HLS playlist snapshot for #{local_path}: #{err.kind}: #{
+          err.message
+        }"
+      )
+      ""
     end
   end
 
@@ -384,7 +374,11 @@ def hls_create_playlist_worker(
   def on_error(code, reason) =
     last_error := code
     retry_at :=
-      now() + min(retry_delay_max, pow(2.0, float_of_int(failed_passes())))
+      now() +
+        min(
+          hls_publication_retry_delay_max,
+          pow(2.0, float_of_int(failed_passes()))
+        )
     failed_passes := failed_passes() + 1
     report(
       2,
@@ -394,8 +388,7 @@ def hls_create_playlist_worker(
 
   # Sample the live window even during uploads.
   def pending() =
-    let content =
-      null.map(fun (snapshot) -> snapshot.content, read_snapshot()) ?? ""
+    let content = read_playlist()
     {
       segments =
         list.length(
@@ -410,13 +403,12 @@ def hls_create_playlist_worker(
   end
 
   def pass() =
-    let snapshot = read_snapshot()
+    let content = read_playlist()
 
     if
-      null.defined(snapshot)
+      content != ""
     then
-      let snapshot = null.get(snapshot)
-      let required = hls_playlist_segment_names(snapshot.content)
+      let required = hls_playlist_segment_names(content)
       let expired =
         list.filter(
           fun (s) ->
@@ -452,15 +444,11 @@ def hls_create_playlist_worker(
       if
         list.for_all(upload, required)
         and (
-          synced_playlist() == snapshot.content
-          or put_data(
-            snapshot.name,
-            hls_remote_playlist(snapshot.content),
-            on_error=on_error
-          )
+          synced_playlist() == content
+          or put_data(name, hls_remote_playlist(content), on_error=on_error)
         )
       then
-        synced_playlist := snapshot.content
+        synced_playlist := content
         published_at := hls_segment_time(list.last(default="", required))
         if
           failed_passes() > 0
@@ -471,9 +459,9 @@ def hls_create_playlist_worker(
             "HLS mirror upload recovered for #{name} after #{failed_passes()} \
              failed pass(es)"
           )
+          failed_passes := 0
+          last_error := ""
         end
-        failed_passes := 0
-        last_error := ""
       end
     end
   end
@@ -768,21 +756,18 @@ def output_hls_stream(audio_source) =
 
     let hls_variant_workers =
       list.map(
-        fun (stream) ->
-          hls_start_worker(
-            1.0,
-            hls_create_playlist_worker("#{fst(stream)}.m3u8")
-          ),
+        fun (stream) -> hls_create_playlist_worker("#{fst(stream)}.m3u8"),
         hls_streams
       )
     let hls_main_worker =
-      hls_start_worker(
-        1.0,
-        hls_create_playlist_worker(
-          hls_main_playlist_name,
-          ready=fun () -> hls_variants_published(hls_variant_workers)
-        )
+      hls_create_playlist_worker(
+        hls_main_playlist_name,
+        ready=fun () -> hls_variants_published(hls_variant_workers)
       )
+    list.iter(
+      fun (worker) -> thread.run(fast=false, delay=1.0, every=1.0, worker.run),
+      [hls_main_worker, ...hls_variant_workers]
+    )
     thread.run(
       fast=false,
       delay=hls_mirror_cleanup_interval,

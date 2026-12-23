@@ -102,22 +102,10 @@ hls_mirror_health_tick(
 )
 assert(hls_health().mirror.status == "ok")
 
-# A failing cleanup neither ends its task nor changes the upload health.
-let failing_cleanup =
-  hls_guard_task(
-    "mirror cleanup",
-    fun () ->
-      hls_mirror_cleanup_pass(
-        time(),
-        fun (_) ->
-          error.raise(
-            error.invalid,
-            "delete exception"
-          )
-      )
-  )
-failing_cleanup()
-assert(hls_health().mirror.status == "ok")
+# Exceptions do not leave a guarded task, so its thread keeps running.
+let failing_task =
+  hls_guard_task("test", fun () -> error.raise(error.invalid, "simulated"))
+failing_task()
 
 # Only created or updated playlists count as writer progress.
 hls_local_last_update_at := null

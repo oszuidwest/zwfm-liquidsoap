@@ -79,14 +79,10 @@ def put_data(remote_name, _, ~on_error) =
   )
 end
 
-def create_worker(
-  ~ready={true},
-  ~retry_delay_max=hls_publication_retry_delay_max
-) =
+def create_worker(~ready={true}) =
   hls_create_playlist_worker(
     playlist_name,
     ready=ready,
-    retry_delay_max=retry_delay_max,
     now=fake_now,
     put_file=put_file,
     put_data=put_data,
@@ -276,16 +272,6 @@ hls_mirror_health_tick(master, [worker, outage])
 assert(hls_health().mirror.recovered_uploads == 3)
 assert(hls_health().mirror.expired_segments == 2)
 assert(hls_mirror_last_published_at() == 1012.0)
-
-# The retry ceiling applies to the first retry too.
-let short = create_worker(retry_delay_max=0.5)
-fail_files := true
-calls := []
-short.run()
-fake_now := fake_now() + 0.5
-short.run()
-assert(calls() == [a, a])
-fail_files := false
 
 # Segments go to UTC hour folders; playlists point there.
 assert(

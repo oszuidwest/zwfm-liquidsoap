@@ -45,7 +45,7 @@ thread.run(
         health.local.status == "ok"
         and health.local.playlist_count == 4 # live.m3u8 + three variants
         and health.local.segment_count > 0
-        and health.mirror.status == "degraded"
+        and health.mirror.error == "upload_failed"
         and health.mirror.pending_segments > 0
       then
         shutdown()
