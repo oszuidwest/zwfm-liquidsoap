@@ -253,6 +253,7 @@ for i = 1 to 700 do
   tick := 381 + i
   b.drift.update(max(0.6, 1. - float(i) * 0.001))
   if tick() == 880 then rate := b.drift.correction_ppm() end
+  if tick() > 880 then assert(abs(b.drift.correction_ppm() - rate()) < 1.) end
   observe([681, 880, 1081])
 
 end
