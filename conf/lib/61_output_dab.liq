@@ -156,11 +156,8 @@ def dab_find_socket(sockets, hostname, port, shared_port) =
       shared_port and not list.is_empty(sockets)
     then
       let addresses = host.of_name(hostname)?.addresses ?? []
-      list.filter(
-        fun (conn) ->
-          list.exists(fun (ip) -> ip.to_string() == conn.address, addresses),
-        sockets
-      )
+      let ips = list.map(fun (ip) -> ip.to_string(), addresses)
+      list.filter(fun (conn) -> list.mem(conn.address, ips), sockets)
     else
       sockets
     end
@@ -184,15 +181,10 @@ def dab_check_tcp_destination(now, conn, destination) =
     connected and (previous.connection != connection or acked < previous.acked)
   let previous =
     if previous.since > now or reconnected then initial else previous end
-  let progress =
-    if
-      # The handshake alone already counts as one acknowledged byte.
-      sent > 0 and acked > max(1, previous.acked)
-    then
-      {...previous, acked = acked, since = now}
-    else
-      previous
-    end
+
+  # The handshake alone already counts as one acknowledged byte.
+  let advanced = sent > 0 and acked > max(1, previous.acked)
+  let progress = advanced ? {...initial, acked = acked} : previous
   dab_ack_progress :=
     [
       (destination, progress),
@@ -233,11 +225,7 @@ end
 def dab_check_destinations(now, sockets, destinations) =
   def parse(destination) =
     let parts = r/^tcp:\/\/(.+):(\d{1,5})$/.exec(destination)
-    (
-      destination,
-      list.assoc(default="", 1, parts),
-      list.assoc(default="", 2, parts)
-    )
+    (destination, parts[1], parts[2])
   end
   let targets = list.map(parse, destinations)
   def check((destination, hostname, port)) =
