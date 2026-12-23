@@ -136,17 +136,12 @@ let second = ss_line(sk="b2", peer="127.0.0.1:9171", 0, 1)
 assert(statuses(twice, loopback ^ second) == ("degraded", ["ok", "starting"]))
 
 # A known connection needs no lookup, so failing DNS cannot take it down.
-let known = {connection = "a1", acked = 1, since = 100}
+let known = {connection = "c3", acked = 1, since = 100}
 dab_ack_progress := [(list.nth(names, 1), known)]
-let kept =
-  check(
-    destinations=names,
-    100,
-    healthy ^ ss_line(sk="b2", peer="127.0.0.1:9171", 200, 201)
-  )
+let kept = check(destinations=names, 100, other ^ loopback)
 assert_equal(
   list.map(fun (d) -> (d.status, d.bytes_sent), kept),
-  [("ok", null(200)), ("ok", null(100))]
+  [("ok", null(100)), ("ok", null(200))]
 )
 
 # Unique ports work without DNS. Mixed starting and ok is degraded.
