@@ -39,7 +39,11 @@ align_studio_inputs(studio_a, studio_b, radio)
 # Start StereoTool for MicroMPX transport (not used in Liquidsoap audio chain).
 # Keep an output attached so the processing branch is continuously consumed.
 let radio_processed = create_processed_audio(radio)
-ignore(output.dummy(id="stereotool_driver", radio_processed))
+if
+  stereotool_enabled
+then
+  ignore(output.dummy(id="stereotool_driver", radio_processed))
+end
 
 # Output streams - ZuidWest uses the already processed incoming audio directly
 output_icecast_stream(
