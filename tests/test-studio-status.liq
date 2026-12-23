@@ -208,7 +208,7 @@ end
 # A returns after tick 100. A change to B just after collection invalidates
 # its older margin at 151. Checks at 200 and 225 use disjoint A samples.
 let pulses = fun (ticks) -> if list.mem(tick(), ticks) then 1. else 0. end
-let shared = {pulses([280, 310, 340, 370, 640, 1040])}
+let shared = {pulses([280, 310, 340, 370, 640, 830, 1040])}
 let a =
   studio(
     ready={tick() > 100 and tick() != 1500},
@@ -222,7 +222,8 @@ let b =
     changed={tick() > 100 ? 100 : 0},
     {
       shared() + pulses([114, 164, 194, 1120, 1230, 1340, 1512, 1562]) +
-        0.02 * pulses([371])
+        0.02 * pulses([371]) +
+        0.114 * pulses([831])
     }
   )
 align_studio_inputs(a, b, radio)
@@ -246,16 +247,19 @@ assert(a.drift.correction_ppm() == 500.)
 assert(abs(b.drift.correction_ppm() - 525.) < 1.)
 
 # Compress the drain 20x and let the fill filter settle before follow expires.
+# One false match just above 3 ms at tick 880 moves nothing and teaches nothing.
+let rate = ref(0.)
 for i = 1 to 700 do
   tick := 381 + i
   b.drift.update(max(0.6, 1. - float(i) * 0.001))
-  observe([681, 1081])
+  if tick() == 880 then rate := b.drift.correction_ppm() end
+  if tick() > 880 then assert(abs(b.drift.correction_ppm() - rate()) < 1.) end
+  observe([681, 880, 1081])
 
 end
 assert(b.drift.travel() == 0. and abs(b.drift.target() - 0.6) < 0.01)
 
 # A 200 ms jump moves B after three readings and never changes the clock rate.
-let rate = b.drift.correction_ppm()
 for i = 1082 to 1440 do
   tick := i
   b.drift.update(b.drift.target())
@@ -264,7 +268,7 @@ for i = 1082 to 1440 do
 
 end
 assert(abs(b.drift.travel() - 0.2) < 0.001)
-assert(abs(b.drift.correction_ppm() - rate) < 1.)
+assert(abs(b.drift.correction_ppm() - rate()) < 1.)
 
 # The partly filled first frame of a returning A never joins a window.
 live := "studio_b"
