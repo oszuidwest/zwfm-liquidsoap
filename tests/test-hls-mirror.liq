@@ -32,10 +32,6 @@ let messages = ref([])
 let failing_name = ref("")
 let upload_hook = ref(fun () -> ())
 
-def report(_, message) =
-  messages := [...messages(), message]
-end
-
 def has_message(part) =
   list.exists(
     fun (message) -> string.contains(substring=part, message),
@@ -45,17 +41,9 @@ end
 
 def fake_put(name, on_error) =
   calls := [...calls(), name]
-  let hook = upload_hook()
-  hook()
+  getter.get(upload_hook())
   let fail = name == failing_name()
-  if
-    fail
-  then
-    on_error(
-      "upload_failed",
-      "simulated failure"
-    )
-  end
+  if fail then on_error("upload_failed", name) end
   not fail
 end
 
@@ -67,7 +55,7 @@ def create_worker(~ready={true}) =
     put_file=fun (local_path, ~on_error) ->
       fake_put(path.basename(local_path), on_error),
     put_data=fun (name, _, ~on_error) -> fake_put(name, on_error),
-    report=report
+    report=fun (_, message) -> messages := [message, ...messages()]
   )
 end
 
@@ -90,8 +78,8 @@ assert(null.get(generated_time) <= time())
 let first = write_playlist([a, b])
 let worker = create_worker()
 failing_name := a
-def assert_attempts(at, count) =
-  fake_now := at
+def assert_attempts(timestamp, count) =
+  fake_now := timestamp
   worker.run()
   assert(list.length(calls()) == count)
 end
@@ -124,10 +112,8 @@ assert(
 )
 
 # Idle passes preserve publication time.
-fake_now := 1020.0
-worker.run()
+assert_attempts(1020.0, 7)
 assert(worker.published_at() == 1004.0)
-assert(list.length(calls()) == 7)
 
 # Failed playlist uploads preserve publication and reuse uploaded segments.
 ignore(write_playlist([b, c]))
@@ -176,18 +162,16 @@ assert(list.length(calls()) == 21)
 assert(outage.synced_playlist() == previous)
 assert(outage.published_at() == 1000.0)
 assert(outage.expired_segments() == 0)
-ignore(write_playlist([d]))
-assert(outage.pending() == {segments = 1, playlists = 1})
 
-# A playlist that is briefly missing does not end the outage.
+# A playlist that is briefly missing neither ends the outage nor delays a retry.
 file.remove("#{HLS_DIR}/#{playlist_name}")
 fake_now := fake_now() + 4.0
 outage.run()
 assert(outage.error() == "upload_failed")
 assert(outage.recovered_uploads() == 0)
 ignore(write_playlist([d]))
+assert(outage.pending() == {segments = 1, playlists = 1})
 failing_name := ""
-fake_now := fake_now() + 4.0
 calls := []
 outage.run()
 assert(calls() == [d, playlist_name])
