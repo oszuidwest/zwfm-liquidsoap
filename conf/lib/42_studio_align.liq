@@ -61,9 +61,8 @@ def studio_align_measure(~margin=50, pairs) =
   let query =
     studio_align_query %
       [("pairs", sqlite.escape(data)), ("m", string(m)), ("n", string(n))]
-  let sqlite.query ([{best, k, left, right, rival}] :
-    [{best: float, k: int, left: float, right: float, rival: float}]
-  ) = studio_align_db.query(query)
+  let sqlite.query [{best, k, left, right, rival}] =
+    studio_align_db.query(query)
 
   # Reject a poor match, an edge peak and a repeated phrase.
   let low = min(left, right)
@@ -135,15 +134,16 @@ def align_studio_inputs(a, b, radio) =
     let (previous, pairs) = history()
     let live = radio.active_source()
     let on_b = live == "studio_b"
-    let ready = a.is_ready() and b.is_ready() and live != "fallback"
+    let a_ready = a.is_ready()
+    let have_b = now == previous + 1 and live != "fallback" and b.is_ready()
 
     # The first frame after a reconnect is only partly filled.
-    if not ready or now != previous + 1 then gap := now + 1 end
+    if not (a_ready and have_b) then gap := now + 1 end
 
     # Keep the levels of a playing B, so a returning A has a past to match.
     let values =
       if
-        ((on_b and b.is_ready()) or ready) and now == previous + 1
+        have_b and (on_b or a_ready)
       then
         # Trim once per block so the streaming callback normally only prepends.
         let tail =
@@ -156,7 +156,8 @@ def align_studio_inputs(a, b, radio) =
       end
 
     # Leave two frames for queued resampler output to clear.
-    if a.drift.stepped() or b.drift.stepped() then moved := now + 2 end
+    let b_stepped = b.drift.stepped()
+    if a.drift.stepped() or b_stepped then moved := now + 2 end
     radio.held :=
       studio_hold(
         radio.held(),
@@ -165,7 +166,7 @@ def align_studio_inputs(a, b, radio) =
         a_ready=a.is_ready(),
         aligned={current(aligned()) ? aligned() : -1}
       )
-    history := (now, b.drift.stepped() ? [] : values)
+    history := (now, b_stepped ? [] : values)
   end
   radio.on_frame(synchronous=true, before=false, collect)
 

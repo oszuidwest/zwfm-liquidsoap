@@ -34,12 +34,14 @@ def beat(t) =
 end
 assert(measure(a=beat, beat) == null)
 
-# The late halves coincide. Half-amplitude RMS in B's early reading
-# moves the interpolated peak one quarter of a half-frame.
+# The late pulses coincide on opposite channels. B's early pulse at
+# half amplitude moves the peak one quarter of a half-frame.
 def halves(i) =
   let v = i == 37 ? 1. : 0.
-  let meter = fun (full) -> ((v * full, 0.), (v, 0.))
-  (meter(sqrt(0.5)), meter(sqrt(0.625)))
+  let whole = v * sqrt(0.5)
+  let a = ((0., whole), (0., v))
+  let b = ((whole, whole / 2.), (v, 0.))
+  (a, b)
 end
 let lag = null.get(studio_align_measure(margin=25, list.init(75, halves)))
 assert(abs(lag + settings.frame.duration() / 8.) < 1e-6)

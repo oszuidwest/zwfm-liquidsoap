@@ -191,12 +191,10 @@ def observe(checks) =
   if list.mem(tick(), checks) then getter.get(measure()) end
 end
 
-# At 100 ms per frame, B lags by 400 ms, then by 0.5 ms on confirmation.
-let marked = ref(0)
-def studio(level, ready) =
+def studio(level, ~ready={true}, ~changed={0}) =
   {
     drift = studio_drift_controller(target=1.),
-    changed = {marked()},
+    changed = changed,
     is_ready = ready,
     rms =
       {
@@ -206,25 +204,26 @@ def studio(level, ready) =
   }
 end
 
+# At 100 ms per frame, B lags by 400 ms, then by 0.5 ms on confirmation.
 # A returns after tick 100. A change to B just after collection invalidates
 # its older margin at 151. Checks at 200 and 225 use disjoint A samples.
 let pulses = fun (ticks) -> if list.mem(tick(), ticks) then 1. else 0. end
 let shared = {pulses([280, 310, 340, 370, 640, 1040])}
 let a =
   studio(
+    ready={tick() > 100 and tick() != 1500},
     {
       shared() + pulses([110, 160, 190, 1122, 1232, 1342, 1510, 1560]) +
         3. * pulses([1501])
-    },
-    {tick() > 100 and tick() != 1500}
+    }
   )
 let b =
   studio(
+    changed={tick() > 100 ? 100 : 0},
     {
       shared() + pulses([114, 164, 194, 1120, 1230, 1340, 1512, 1562]) +
         0.02 * pulses([371])
-    },
-    {true}
+    }
   )
 align_studio_inputs(a, b, radio)
 for i = 1 to 381 do
@@ -232,7 +231,6 @@ for i = 1 to 381 do
   a.drift.update(a.drift.target())
   b.drift.update(1.)
   observe([151, 200, 225, 295, 320, 350, 380])
-  if i == 100 then marked := i end
   if i == 200 then assert(not a.drift.moving()) end
   if i == 225 then assert(a.drift.moving() and a.drift.travel() == 0.) end
   if i <= 380 then assert(radio.held() >= 0) end
@@ -281,9 +279,8 @@ assert(a.drift.moving())
 # After 88 s without a match, a pending jump still needs prompt retries.
 # At 100 ms per frame the last two checks are 5 s apart, below the 8 s poll.
 live := "studio_a"
-marked := 0
-let idle_a = studio({pulses([900, 1010, 1060])}, {true})
-let idle_b = studio({pulses([898, 1008, 1058])}, {true})
+let idle_a = studio({pulses([900, 1010, 1060])})
+let idle_b = studio({pulses([898, 1008, 1058])})
 align_studio_inputs(idle_a, idle_b, radio)
 for i = 1 to 1100 do
   tick := i
