@@ -132,6 +132,12 @@ let names = ["tcp://localhost:9171", "tcp://unknown.invalid:9171"]
 let loopback = ss_line(peer="127.0.0.1:9171", 100, 101)
 assert(statuses(names, loopback) == ("degraded", ["ok", "down"]))
 
+# One connection never counts for two destinations.
+let twice = ["tcp://localhost:9171", "tcp://127.0.0.1:9171"]
+assert(statuses(twice, loopback) == ("degraded", ["ok", "down"]))
+let second = ss_line(local_port=42000, peer="127.0.0.1:9171", 0, 1)
+assert(statuses(twice, loopback ^ second) == ("degraded", ["ok", "starting"]))
+
 # A known connection needs no lookup, so failing DNS cannot take it down.
 let known =
   {connection = "10.0.0.2:41000>192.0.2.10:9171", acked = 1, since = 100}
