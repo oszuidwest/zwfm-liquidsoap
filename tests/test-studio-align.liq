@@ -46,7 +46,7 @@ assert(abs(lag + settings.frame.duration() / 8.) < 1e-6)
 
 # B holds from A's last missing tick until a later window is aligned or 2 min.
 def hold(held, now, ~on_b=true, ~a_ready=true, ~aligned=-1) =
-  studio_hold(held, now=now, on_b=on_b, a_ready=a_ready, aligned=aligned)
+  studio_hold(held, now=now, on_b=on_b, a_ready=a_ready, aligned={aligned})
 end
 assert(hold(10, 20, a_ready=false) == 20)
 assert(hold(10, 20, aligned=10) == 10)

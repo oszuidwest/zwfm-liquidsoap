@@ -30,7 +30,7 @@ let studio_align_query =
     from half window w as (order by i)
   ),
   moment as (
-    select b.i - a.i + $(m) as k, sum(a.x) as sx, sum(b.y) as sy,
+    select a.i - b.i as k, sum(a.x) as sx, sum(b.y) as sy,
       $(n) * sum(a.x * a.x) as xx, $(n) * sum(b.y * b.y) as yy,
       $(n) * sum(a.x * b.y) as xy, count(a.x * b.y) as valid
     from level as a cross join level as b
@@ -46,7 +46,7 @@ let studio_align_query =
     ) as c
     from moment
   ),
-  peak as (select c as best, k as p from score order by 1 desc, 2 desc limit 1)
+  peak as (select c as best, k as p from score order by 1 desc, 2 limit 1)
   select best, p as k,
     total(c) filter (where k = p - 1) as left,
     total(c) filter (where k = p + 1) as right,
@@ -69,8 +69,7 @@ def studio_align_measure(~margin=50, pairs) =
   let low = min(left, right)
   if
     best < 0.8
-    or k < 4
-    or k > 2 * m - 4
+    or abs(k) > m - 4
     or rival > best - 0.06
     or best <= max(left, right)
     or low == 0.
@@ -79,7 +78,7 @@ def studio_align_measure(~margin=50, pairs) =
     null
   else
     let fraction = (right - left) / (2. * (2. * best - left - right))
-    let lag = (float(m - k) - fraction) * settings.frame.duration() / 2.
+    let lag = (float(k) + fraction) * settings.frame.duration() / 2.
 
     # A shallow, noisy peak cannot confirm a near-zero offset.
     let uncertain = 6. * (1. - best) > best - low
@@ -89,9 +88,21 @@ end
 
 # Count from the last missing A frame. Rejected windows cannot extend the hold.
 def studio_hold(held, ~now, ~on_b, ~a_ready, ~aligned) =
-  let done =
-    aligned > held or now - held >= int(120. / settings.frame.duration())
-  if not on_b then -1 elsif not a_ready then now else done ? -1 : held end
+  if
+    not on_b
+  then
+    -1
+  elsif
+    not a_ready
+  then
+    now
+  elsif
+    aligned() > held or now - held >= int(120. / settings.frame.duration())
+  then
+    -1
+  else
+    held
+  end
 end
 
 def align_studio_inputs(a, b, radio) =
@@ -112,15 +123,13 @@ def align_studio_inputs(a, b, radio) =
 
   # Use independent fill control if the programmes stop matching.
   let since = fun (t) -> float(tick() - t) * dt
-  let idle = {since(max(gap(), accepted()))}
-  let recent = {idle() < 88.}
+  let recent = {since(max(gap(), accepted())) < 88.}
   let learning = {since(changed()) < 40.}
   let current = fun (t) -> t > max(moved(), changed()) and since(t) < 24.
   a.drift.follow := {recent() ? b.drift.rate() + skew() : null}
   b.drift.follow := {recent() ? a.drift.rate() - skew() : null}
 
   let history = ref((-2, []))
-  let usable = ref(false)
   def collect() =
     let now = tick()
     let (previous, pairs) = history()
@@ -129,8 +138,7 @@ def align_studio_inputs(a, b, radio) =
     let ready = a.is_ready() and b.is_ready() and live != "fallback"
 
     # The first frame after a reconnect is only partly filled.
-    if not (ready and usable()) or now != previous + 1 then gap := now end
-    usable := ready
+    if not ready or now != previous + 1 then gap := now + 1 end
 
     # Keep the levels of a playing B, so a returning A has a past to match.
     let values =
@@ -139,7 +147,7 @@ def align_studio_inputs(a, b, radio) =
       then
         # Trim once per block so the streaming callback normally only prepends.
         let tail =
-          now / studio_align_frames != previous / studio_align_frames
+          now mod studio_align_frames == 0
             ? list.slice(length=studio_align_frames, pairs)
             : pairs
         list.add((a.rms(), b.rms()), tail)
@@ -155,7 +163,7 @@ def align_studio_inputs(a, b, radio) =
         now=now,
         on_b=on_b,
         a_ready=a.is_ready(),
-        aligned=aligned() > max(moved(), changed()) ? aligned() : -1
+        aligned={current(aligned()) ? aligned() : -1}
       )
     history := (now, b.drift.stepped() ? [] : values)
   end
@@ -168,37 +176,36 @@ def align_studio_inputs(a, b, radio) =
     let known = accepted() > changed() and recent()
     let held = radio.held() >= 0
     let retry = tried() > after
+    let voting = seen > accepted() and current(seen)
     let due =
       held
       or learning()
       or since(tried()) >= 8.
-      or (recent() and (tried() > accepted() or accepted() < moved()))
-      or (seen > accepted() and current(seen))
+      or (recent() and accepted() < max(tried(), moved()))
+      or voting
 
-    # Start with 0.5 s. Four bins of edge protection leave ±460 ms for
-    # acquisition and ±40 ms for verification. Slide past bad stretches.
-    # After five seconds without a match, search ±1 s every two seconds.
+    # Search margin, least and most compared frames, seconds before a retry.
+    # Four bins of edge protection leave 460 ms to find A, 40 ms to verify it.
     let wide = retry and last - after >= studio_align_frames
-    let margin = wide ? 50 : (not known ? 25 : (held ? 4 : 15))
-    let side = held ? margin : 0
-    let available = last - max(after - side, b.changed()) - 2 * margin
-    let count =
+    let (margin, least, most, pause) =
       if
         wide
       then
-        150
+        (50, 150, 150, 2.)
       elsif
         not known
       then
-        min(150, max(25, available))
+        (25, 25, 150, held ? 0.4 : 2.)
       elsif
         held
       then
-        min(40, max(20, available))
+        (4, 20, 40, 0.4)
       else
-        75
+        (15, 75, 75, 2.)
       end
-    let frames = count + 2 * margin
+    let side = held ? margin : 0
+    let available = last - max(after - side, b.changed()) - 2 * margin
+    let frames = min(most, available) + 2 * margin
 
     # Only B may predate the last move or gap on A. Check both ends again
     # on delivery, including changes made during the meter peek.
@@ -210,10 +217,10 @@ def align_studio_inputs(a, b, radio) =
     end
     if
       due
-      and first > after
+      and available >= least
       and fresh()
       and list.length(pairs) >= frames
-      and (not retry or since(tried()) >= (wide or not held ? 2. : 0.4))
+      and (not retry or since(tried()) >= pause)
     then
       tried := tick()
       let lag =
@@ -235,22 +242,23 @@ def align_studio_inputs(a, b, radio) =
         null.defined(lag) and since(last) < 0.25 and fresh() and moved() < first
       then
         let d = null.get(lag)
+        let jump = abs(d) > 0.003
+        let close = not wide and abs(d) < 0.001
+        let (oldest, middle, newest) = confirmed()
+        confirmed := close ? (middle, newest, first) : (-1, -1, -1)
 
         # Large moves need two agreeing readings on A's return, three
         # while tracking. Never learn a clock rate from a jump.
-        let jump = abs(d) > 0.003
         let agrees =
-          seen > accepted()
-          and current(seen)
+          voting
           and d * candidate > 0.
           and abs(d - candidate) <= 0.005 + 0.002 * since(seen)
-        let count = agrees ? votes + 1 : 1
+        let votes = agrees ? votes + 1 : 1
         if
-          jump and count < (held and not known ? 2 : 3)
+          jump and votes < (held and not known ? 2 : 3)
         then
           # Only the B search margin extends beyond the compared A samples.
-          pending := (last - margin, d, count)
-          confirmed := (-1, -1, -1)
+          pending := (last - margin, d, votes)
         else
           let unshifted = d + travel()
           if
@@ -262,15 +270,14 @@ def align_studio_inputs(a, b, radio) =
           end
           expected := unshifted
 
-          # Four fresh checks within 200 frames. A zero shift
-          # refreshes the standby target without disturbing alignment.
-          let close = not wide and abs(d) < 0.001
-          let (oldest, middle, newest) = confirmed()
+          # Hand back after four fresh checks within 200 frames. Until then
+          # the next one may reuse the margin of this one.
           let release = close and current(oldest) and tick() - oldest < 200
           if release then aligned := first end
-          accepted :=
-            if held and close and not release then last - margin else tick() end
-          confirmed := close ? (middle, newest, first) : (-1, -1, -1)
+          let confirming = held and close and not release
+          accepted := confirming ? last - margin : tick()
+
+          # A zero shift refreshes the standby target.
           let shift = close ? 0. : d
           a.drift.shift(shift, fresh)
           b.drift.shift(0. - shift, fresh)
@@ -278,5 +285,7 @@ def align_studio_inputs(a, b, radio) =
       end
     end
   end
-  thread.run(fast=false, every=0.1, measure)
+
+  # Only a waiting A needs quick checks.
+  thread.run(fast=false, every={radio.held() >= 0 ? 0.1 : 0.5}, measure)
 end

@@ -186,8 +186,12 @@ let radio =
     on_frame = fun (~synchronous, ~before, f) -> collect := f
   }
 
+def observe(checks) =
+  getter.get(collect())
+  if list.mem(tick(), checks) then getter.get(measure()) end
+end
+
 # At 100 ms per frame, B lags by 400 ms, then by 0.5 ms on confirmation.
-let pulse = fun (i) -> if tick() == i then 1. else 0. end
 let marked = ref(0)
 def studio(level, ready) =
   {
@@ -210,7 +214,7 @@ let a =
   studio(
     {
       shared() + pulses([110, 160, 190, 1122, 1232, 1342, 1510, 1560]) +
-        3. * pulse(1501)
+        3. * pulses([1501])
     },
     {tick() > 100 and tick() != 1500}
   )
@@ -218,7 +222,7 @@ let b =
   studio(
     {
       shared() + pulses([114, 164, 194, 1120, 1230, 1340, 1512, 1562]) +
-        0.02 * pulse(371)
+        0.02 * pulses([371])
     },
     {true}
   )
@@ -227,13 +231,8 @@ for i = 1 to 381 do
   tick := i
   a.drift.update(a.drift.target())
   b.drift.update(1.)
-  getter.get(collect())
+  observe([151, 200, 225, 295, 320, 350, 380])
   if i == 100 then marked := i end
-  if
-    list.mem(i, [151, 200, 225, 295, 320, 350, 380])
-  then
-    getter.get(measure())
-  end
   if i == 200 then assert(not a.drift.moving()) end
   if i == 225 then assert(a.drift.moving() and a.drift.travel() == 0.) end
   if i <= 380 then assert(radio.held() >= 0) end
@@ -252,8 +251,7 @@ assert(abs(b.drift.correction_ppm() - 525.) < 1.)
 for i = 1 to 700 do
   tick := 381 + i
   b.drift.update(max(0.6, 1. - float(i) * 0.001))
-  getter.get(collect())
-  if i == 300 or i == 700 then getter.get(measure()) end
+  observe([681, 1081])
 
 end
 assert(b.drift.travel() == 0. and abs(b.drift.target() - 0.6) < 0.01)
@@ -263,8 +261,7 @@ let rate = b.drift.correction_ppm()
 for i = 1082 to 1440 do
   tick := i
   b.drift.update(b.drift.target())
-  getter.get(collect())
-  if list.mem(i, [1190, 1300, 1410]) then getter.get(measure()) end
+  observe([1190, 1300, 1410])
   if i == 1300 then assert(not b.drift.moving()) end
 
 end
@@ -276,8 +273,7 @@ live := "studio_b"
 for i = 1441 to 1620 do
   tick := i
   a.drift.update(a.drift.target())
-  getter.get(collect())
-  if i == 1570 or i == 1620 then getter.get(measure()) end
+  observe([1570, 1620])
 
 end
 assert(a.drift.moving())
@@ -291,8 +287,7 @@ let idle_b = studio({pulses([898, 1008, 1058])}, {true})
 align_studio_inputs(idle_a, idle_b, radio)
 for i = 1 to 1100 do
   tick := i
-  getter.get(collect())
-  if list.mem(i, [900, 1000, 1050, 1100]) then getter.get(measure()) end
+  observe([900, 1000, 1050, 1100])
   if i == 1050 then assert(not idle_b.drift.moving()) end
 
 end

@@ -294,11 +294,11 @@ def create_studio_input(~id, ~port) =
 
   # Pad only the meter so a partial last frame cannot offset all later windows.
   let whole = rms.stereo(duration=frame_duration(), mksafe(corrected))
-  let envelope = rms.stereo(duration=frame_duration() / 2., whole)
-  output.dummy(id="drain_#{id}", register_telnet=false, envelope)
+  let late = rms.stereo(duration=frame_duration() / 2., whole)
+  output.dummy(id="drain_#{id}", register_telnet=false, late)
   def level() =
-    envelope.generate_frame()
-    (whole.rms(), envelope.rms())
+    late.generate_frame()
+    (whole.rms(), late.rms())
   end
 
   # Reused by GET /status and the local server command.
