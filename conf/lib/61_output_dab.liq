@@ -70,7 +70,7 @@ let dab_no_metrics =
 let dab_no_socket =
   {connection = "", address = "", port = "", metrics = dab_no_metrics}
 
-# ODR-AudioEnc uses IPv4. Split the peer once and match the whole address.
+# ODR-AudioEnc only connects over IPv4, so a peer is always address:port.
 def dab_parse_encoder_sockets(ss_output) =
   def parse(line) =
     let [state, _, queue, local, peer, ..._] = r/ +/.split(line)
@@ -79,7 +79,7 @@ def dab_parse_encoder_sockets(ss_output) =
       null(int_of_string(list.assoc(default="0", 1, pattern.exec(line))))
     end
     {
-      connection = "#{local}>#{peer}",
+      connection = state == "ESTAB" ? "#{local}>#{peer}" : "",
       address = address,
       port = port,
       metrics =
@@ -113,8 +113,7 @@ def dab_read_encoder_sockets(command) =
   if
     result.status != "exit" or result.status.code != 0
   then
-    error.raise(
-      error.failure,
+    failwith(
       "ss: #{result.status} #{result.status.code} #{string.trim(result.stderr)}"
     )
   end
@@ -143,7 +142,7 @@ def dab_destination_record(
 end
 
 # Keep configured destinations visible when metrics are unavailable.
-def dab_configured_destinations(status, failure) =
+def dab_configured_destinations(~failure=null, status) =
   list.map(
     fun (destination) ->
       dab_destination_record(failure=failure, destination, status),
@@ -170,15 +169,15 @@ def dab_find_socket(sockets, hostname, port, shared_port) =
     end
   list.find(
     default=list.hd(default=dab_no_socket, sockets),
-    fun (conn) -> conn.metrics.tcp_state == null("ESTAB"),
+    fun (conn) -> conn.connection != "",
     sockets
   )
 end
 
 def dab_check_tcp_destination(now, conn, destination) =
   let {connection, metrics} = conn
-  let connected = metrics.tcp_state == null("ESTAB")
-  let initial = {connection = "", acked = 0, proven = false, since = now}
+  let connected = connection != ""
+  let initial = {connection = connection, acked = 0, since = now}
   let previous = list.assoc(default=initial, destination, dab_ack_progress())
   let previous =
     if
@@ -188,20 +187,14 @@ def dab_check_tcp_destination(now, conn, destination) =
     else
       previous
     end
+  let sent = null.get(default=0, metrics.bytes_sent)
+  let acked = null.get(default=0, metrics.bytes_acked)
   let progress =
     if
-      connected
-    then
       # The handshake alone already counts as one acknowledged byte.
-      let acked = null.get(metrics.bytes_acked)
-      let advanced =
-        null.get(metrics.bytes_sent) > 0 and acked > max(1, previous.acked)
-      {
-        connection = connection,
-        acked = acked,
-        proven = previous.proven or advanced,
-        since = if advanced then now else previous.since end
-      }
+      sent > 0 and acked > 1 and acked != previous.acked
+    then
+      {...previous, acked = acked, since = now}
     else
       previous
     end
@@ -212,38 +205,26 @@ def dab_check_tcp_destination(now, conn, destination) =
     ]
 
   let age = now - progress.since
-  let in_startup = connected ? not progress.proven : (progress.connection == "")
-  let status =
+  let proven = progress.acked > 0
+  let in_startup = connected ? not proven : (progress.connection == "")
+  let (status, failure) =
     if
       in_startup and age <= DAB_ACK_STARTUP_GRACE_SECONDS
     then
-      "starting"
+      ("starting", null)
     elsif
       not connected
     then
-      "down"
+      (
+        "down",
+        null.defined(metrics.tcp_state) ? "tcp_not_established" : "no_socket"
+      )
     elsif
-      progress.proven and age <= DAB_ACK_WARN_SECONDS
+      proven and age <= DAB_ACK_WARN_SECONDS
     then
-      "ok"
-    elsif
-      age <= DAB_ACK_DOWN_SECONDS
-    then
-      "degraded"
+      ("ok", null)
     else
-      "down"
-    end
-  let failure =
-    if
-      status_healthy(status)
-    then
-      null
-    elsif
-      connected
-    then
-      "ack_stalled"
-    else
-      null.defined(metrics.tcp_state) ? "tcp_not_established" : "no_socket"
+      (age <= DAB_ACK_DOWN_SECONDS ? "degraded" : "down", "ack_stalled")
     end
   dab_destination_record(
     metrics=metrics,
@@ -303,8 +284,8 @@ def dab_destination_problems(destinations) =
     list.filter_map(
       fun (d) ->
         null.map(
-          fun (error) ->
-            "#{d.destination} #{d.status} (#{error})",
+          fun (code) ->
+            "#{d.destination} #{d.status} (#{code})",
           d.error
         ),
       destinations
@@ -313,18 +294,14 @@ def dab_destination_problems(destinations) =
 end
 
 # Aggregate failure details are log-only.
-def dab_set_ack_status(status, ~failure=null, ~detail="", ~destinations=null) =
-  # Only aggregate failures set the top-level error.
-  let failure = if status_healthy(status) then null else failure end
-  let destinations =
-    destinations ?? dab_configured_destinations(status, failure)
+def dab_set_ack_status(~failure=null, ~detail="", destinations) =
+  let status = dab_overall_status(destinations)
 
   # Log details only when health changes.
   let previous = dab_ack_status()
   let problems = dab_destination_problems(destinations)
   if
     status != previous.status
-    or failure != previous.error
     or problems != dab_destination_problems(previous.destinations)
   then
     let reason =
@@ -402,24 +379,22 @@ def dab_ack_monitor_tick(~command=dab_ss_command) =
     dab_ack_monitor_running()
   then
     try
-      let destinations =
+      dab_set_ack_status(
         dab_check_destinations(
           int_of_float(time()),
           dab_read_encoder_sockets(command),
           dab_destination_urls(DAB_EDI_DESTINATIONS)
         )
-      dab_set_ack_status(
-        dab_overall_status(destinations),
-        destinations=destinations
       )
     catch err do
       if
         dab_ack_monitor_running()
       then
+        let failure = "monitor_failed"
         dab_set_ack_status(
-          "down",
-          failure="monitor_failed",
-          detail="#{err.kind}: #{err.message}"
+          failure=failure,
+          detail="#{err.kind}: #{err.message}",
+          dab_configured_destinations(failure=failure, "down")
         )
       end
     end
@@ -463,7 +438,7 @@ def output_dab_stream(audio_source) =
       DAB_ACK_MONITOR_ENABLED
     then
       dab_ack_monitor_running := true
-      dab_set_ack_status("starting")
+      dab_set_ack_status(dab_configured_destinations("starting"))
       thread.run(
         fast=false,
         delay=1.0,
@@ -471,7 +446,7 @@ def output_dab_stream(audio_source) =
         {dab_ack_monitor_tick()}
       )
     else
-      dab_set_ack_status("unmonitored")
+      dab_set_ack_status(dab_configured_destinations("unmonitored"))
     end
 
     # Restart encoder failures without stopping the radio clock.

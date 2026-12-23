@@ -27,8 +27,7 @@ environment.set("HLS_BUNNY_ACCESS_KEY", "")
 %include "../conf/lib/62_output_hls.liq"
 
 dab_set_ack_status(
-  "ok",
-  destinations=[
+  [
     dab_destination_record(
       metrics={...dab_no_metrics, tcp_state = null("ESTAB")},
       ack_age=0,

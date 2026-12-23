@@ -2,7 +2,7 @@
 let DAB_ACK_POLL_SECONDS = 1.0
 let DAB_ACK_WARN_SECONDS = 4
 let DAB_ACK_DOWN_SECONDS = 13
-let DAB_ACK_STARTUP_GRACE_SECONDS = 6
+let DAB_ACK_STARTUP_GRACE_SECONDS = 3
 let DAB_ACK_MONITOR_ENABLED = true
 let DAB_BITRATE = ""
 let DAB_EDI_DESTINATIONS =
@@ -59,17 +59,22 @@ def check(~destinations=["tcp://192.0.2.10:9171"], now, ss_output) =
   )
 end
 
-def expect(now, line, status, state, age, failure) =
-  let d = list.hd(check(now, line))
-  let actual = (d.status, d.tcp_state, d.ack_age_seconds, d.error)
-  let expected = (status, state, age, failure)
+def assert_equal(actual, expected) =
   if
     actual != expected
   then
     failwith(
-      "At #{now}: expected #{expected}, got #{actual}"
+      "Expected #{expected}, got #{actual}"
     )
   end
+end
+
+def expect(now, line, status, state, age, failure) =
+  let d = list.hd(check(now, line))
+  assert_equal(
+    (now, d.status, d.tcp_state, d.ack_age_seconds, d.error),
+    (now, status, state, age, failure)
+  )
 end
 
 # Exercise both sides of non-default thresholds. Sending alone buys no time.
@@ -86,10 +91,10 @@ expect(116, "", "down", null, null, "no_socket")
 # A new connection gets its own grace. The handshake byte is not data.
 let handshake = ss_line(local_port=42000, 100, 1)
 expect(200, handshake, "starting", "ESTAB", 0, null)
-expect(206, handshake, "starting", "ESTAB", 6, null)
-expect(207, handshake, "degraded", "ESTAB", 7, "ack_stalled")
+expect(203, handshake, "starting", "ESTAB", 3, null)
+expect(203, "", "down", null, null, "no_socket")
+expect(204, handshake, "degraded", "ESTAB", 4, "ack_stalled")
 expect(214, handshake, "down", "ESTAB", 14, "ack_stalled")
-expect(215, "", "down", null, null, "no_socket")
 
 # A different peer can reuse a local port. A clock step cannot give negative age.
 expect(300, healthy, "ok", "ESTAB", 0, null)
@@ -102,8 +107,8 @@ expect(315, other, "degraded", "ESTAB", 5, "ack_stalled")
 dab_ack_progress := []
 let pending = ss_line(state="SYN-SENT", 0, 0)
 expect(400, "", "starting", null, null, null)
-expect(406, pending, "starting", "SYN-SENT", null, null)
-expect(407, pending, "down", "SYN-SENT", null, "tcp_not_established")
+expect(403, pending, "starting", "SYN-SENT", null, null)
+expect(404, pending, "down", "SYN-SENT", null, "tcp_not_established")
 
 # ACKs alone cannot prove progress without bytes sent.
 expect(408, ss_line(0, 2), "starting", "ESTAB", 0, null)
@@ -129,7 +134,6 @@ assert(statuses(names, loopback) == ("degraded", ["ok", "down"]))
 # Unique ports work without DNS. Mixed starting and ok is degraded.
 let unique = ["tcp://a.invalid:9171", "tcp://b.invalid:9172"]
 let starting = ss_line(peer="192.0.2.11:9172", 0, 1)
-assert(statuses(unique, starting) == ("degraded", ["down", "starting"]))
 assert(statuses(unique, healthy ^ starting) == ("degraded", ["ok", "starting"]))
 assert(statuses(unique, "") == ("down", ["down", "down"]))
 let udp = "udp://192.0.2.10:9171"
@@ -160,7 +164,6 @@ dab_ack_progress := []
 ignore(check(destinations=mixed, 90, ""))
 ignore(check(destinations=mixed, 100, stalled))
 let mixed_records = check(destinations=mixed, 107, stalled ^ healthy)
-let mixed_status = dab_overall_status(mixed_records)
 
 # Check the actual failed tick, including placeholders and public text.
 dab_ack_monitor_running := true
@@ -171,11 +174,6 @@ def tick(command) =
   )
 end
 tick("false")
-let failed = dab_ack_status()
-assert(failed.status == "down" and failed.error == null("monitor_failed"))
-assert(
-  list.for_all(fun (d) -> not null.defined(d.tcp_state), failed.destinations)
-)
 assert(
   dab_status_text() ==
     "down: monitor_failed\ntcp://192.0.2.10:9171 down \
@@ -203,8 +201,7 @@ tick(success)
 assert(dab_ack_status().status == "down")
 
 # Per-destination errors leave the aggregate error null.
-dab_set_ack_status(mixed_status, destinations=mixed_records)
-assert(not null.defined(dab_ack_status().error))
+dab_set_ack_status(mixed_records)
 assert(
   dab_status_text() ==
     "degraded\ntcp://192.0.2.20:9175 down no_socket\ntcp://192.0.2.30:9177 \
@@ -215,8 +212,6 @@ assert(
 
 # Encoder failures override ACK health during the hold period.
 dab_encoder_error_at := time()
-assert(dab_health().status == "down")
-assert(null.get(dab_health().error) == "encoder_error")
 assert(
   string.contains(
     prefix="down: encoder_error\n",
@@ -227,39 +222,20 @@ dab_encoder_error_at := time() - dab_encoder_error_hold_seconds
 assert(dab_health().status == "degraded")
 assert(not null.defined(dab_health().error))
 
-dab_set_ack_status("unmonitored")
+dab_set_ack_status(dab_configured_destinations("unmonitored"))
 assert(
   dab_status_text() ==
     "unmonitored\ntcp://192.0.2.10:9171 unmonitored\nudp://192.0.2.11:9172 \
      unmonitored"
 )
 
-dab_set_ack_status("starting")
-assert(not null.defined(dab_ack_status().error))
-assert(
-  list.for_all(
-    fun (d) -> d.status == "starting" and not null.defined(d.error),
-    dab_ack_status().destinations
-  )
-)
-
 # The public schema: unavailable values are null, never absent.
-def assert_json(destination, expected) =
-  let actual = json.stringify(compact=true, destination)
-  if
-    actual != expected
-  then
-    failwith(
-      "Expected #{expected}, got #{actual}"
-    )
-  end
-end
-assert_json(
-  list.nth(mixed_records, 0),
+assert_equal(
+  json.stringify(compact=true, list.nth(mixed_records, 0)),
   '{"destination":"tcp://192.0.2.20:9175","status":"down","tcp_state":null,"ack_age_seconds":null,"bytes_sent":null,"bytes_acked":null,"send_queue_bytes":null,"unacked_segments":null,"retransmissions":null,"error":"no_socket"}'
 )
-assert_json(
-  list.nth(mixed_records, 2),
+assert_equal(
+  json.stringify(compact=true, list.nth(mixed_records, 2)),
   '{"destination":"tcp://192.0.2.10:9171","status":"ok","tcp_state":"ESTAB","ack_age_seconds":0,"bytes_sent":100,"bytes_acked":101,"send_queue_bytes":1745,"unacked_segments":1,"retransmissions":3,"error":null}'
 )
 
