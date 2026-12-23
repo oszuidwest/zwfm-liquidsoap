@@ -402,8 +402,10 @@ def hls_create_playlist_worker(
   def pass() =
     let content = read_playlist()
 
+    # A successful pass confirmed everything in the playlist, so skip it until
+    # it changes.
     if
-      content != ""
+      content != "" and (content != synced_playlist() or failed_passes() > 0)
     then
       let required = hls_playlist_segment_names(content)
       list.iter(

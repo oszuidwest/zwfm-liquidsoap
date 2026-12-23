@@ -110,9 +110,10 @@ assert(
   )
 )
 
-# Idle passes preserve publication time.
+# A pass over a confirmed playlist stops early and sets nothing.
+worker.published_at := 0.0
 assert_attempts(1020.0, 7)
-assert(worker.published_at() == 1004.0)
+assert(worker.published_at() == 0.0)
 
 # Failed playlist uploads preserve publication and reuse uploaded segments.
 ignore(write_playlist([b, c]))
@@ -211,6 +212,16 @@ exception_worker.run()
 assert(exception_worker.error() == "")
 assert(exception_worker.published_at() == 1000.0)
 assert(exception_worker.recovered_uploads() == 1)
+
+# A return to the confirmed playlist also ends an outage.
+ignore(write_playlist([b]))
+failing_name := b
+exception_worker.run()
+ignore(write_playlist([a]))
+fake_now := fake_now() + 1.0
+exception_worker.run()
+assert(exception_worker.error() == "")
+assert(exception_worker.recovered_uploads() == 2)
 
 # No uploads or publication time until the writer is ready.
 let ready = ref(false)
