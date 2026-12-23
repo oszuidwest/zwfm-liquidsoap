@@ -348,9 +348,10 @@ def hls_create_playlist_worker(
   let failed_passes = ref(0)
   let retry_at = ref(0.0)
 
+  let local_path = "#{HLS_DIR}/#{name}"
+
   # Empty while there is no playlist to publish.
   def read_playlist() =
-    let local_path = "#{HLS_DIR}/#{name}"
     try
       if
         ready() and file.exists(local_path)
@@ -405,15 +406,12 @@ def hls_create_playlist_worker(
       content != ""
     then
       let required = hls_playlist_segment_names(content)
-      let expired =
-        list.filter(
-          fun (s) ->
-            not list.mem(s, required) and not list.mem(s, synced_segments()),
-          desired_segments()
-        )
       list.iter(
         fun (segment) ->
-          begin
+          if
+            not list.mem(segment, required)
+            and not list.mem(segment, synced_segments())
+          then
             expired_segments := expired_segments() + 1
             report(
               2,
@@ -421,7 +419,7 @@ def hls_create_playlist_worker(
                without confirmed upload; remote delivery unknown"
             )
           end,
-        expired
+        desired_segments()
       )
       desired_segments := required
       synced_segments :=

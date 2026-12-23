@@ -31,7 +31,6 @@ let calls = ref([])
 let messages = ref([])
 let fail_files = ref(false)
 let fail_playlist = ref(false)
-let raise_exception = ref(false)
 let upload_hook = ref(fun () -> ())
 
 def report(_, message) =
@@ -45,38 +44,19 @@ def has_message(part) =
   )
 end
 
-def fake_put(name, fail, reason, on_error) =
+def fake_put(name, fail, on_error) =
   calls := [...calls(), name]
   let hook = upload_hook()
   hook()
-  if fail then on_error("upload_failed", reason) end
-  not fail
-end
-
-def put_file(local_path, ~on_error) =
   if
-    raise_exception()
+    fail
   then
-    error.raise(
-      error.invalid,
-      "transport exception"
+    on_error(
+      "upload_failed",
+      "simulated failure"
     )
   end
-  fake_put(
-    path.basename(local_path),
-    fail_files(),
-    "simulated HTTP 522 timeout",
-    on_error
-  )
-end
-
-def put_data(remote_name, _, ~on_error) =
-  fake_put(
-    remote_name,
-    fail_playlist(),
-    "simulated HTTP 523 DNS failure",
-    on_error
-  )
+  not fail
 end
 
 def create_worker(~ready={true}) =
@@ -84,8 +64,10 @@ def create_worker(~ready={true}) =
     playlist_name,
     ready=ready,
     now=fake_now,
-    put_file=put_file,
-    put_data=put_data,
+    put_file=fun (local_path, ~on_error) ->
+      fake_put(path.basename(local_path), fail_files(), on_error),
+    put_data=fun (name, _, ~on_error) ->
+      fake_put(name, fail_playlist(), on_error),
     report=report
   )
 end
@@ -229,11 +211,11 @@ assert(outage.expired_segments() == 2)
 # Transport exceptions remain retryable.
 ignore(write_playlist([a]))
 let exception_worker = create_worker()
-raise_exception := true
+upload_hook := fun () -> error.raise(error.invalid, "simulated")
 exception_worker.run()
 assert(exception_worker.error() == "worker_failed")
 assert(exception_worker.published_at() == null)
-raise_exception := false
+upload_hook := fun () -> ()
 
 # An outage counts once, whatever failed during it.
 fail_files := true
