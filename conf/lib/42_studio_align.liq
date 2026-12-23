@@ -180,6 +180,10 @@ def align_studio_inputs(a, b, radio) =
           known and abs(d) < 0.001
         then
           aligned := first
+
+          # Refresh the standby target so trim and recovery don't undo alignment.
+          a.drift.shift(0., fresh)
+          b.drift.shift(0., fresh)
         else
           a.drift.shift(d, fresh)
           b.drift.shift(0. - d, fresh)
