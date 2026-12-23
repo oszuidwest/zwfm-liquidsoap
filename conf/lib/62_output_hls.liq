@@ -366,6 +366,9 @@ def hls_create_playlist_worker(
 ) =
   let synced_segments = ref([])
   let synced_playlist = ref("")
+
+  # Playlist of the last pass if that succeeded; nothing in it is left to do.
+  let confirmed = ref("")
   let desired_segments = ref([])
   let published_at = ref(null)
   let recovered_uploads = ref(0)
@@ -409,16 +412,11 @@ def hls_create_playlist_worker(
     )
   end
 
-  # A successful pass confirmed everything in the playlist.
-  def confirmed(content) =
-    content == synced_playlist() and failed_passes() == 0
-  end
-
   # Sample the live window even during uploads.
   def pending() =
     let content = read_playlist()
     let names =
-      if confirmed(content) then [] else hls_playlist_segment_names(content) end
+      content == confirmed() ? [] : hls_playlist_segment_names(content)
     {
       segments =
         list.length(
@@ -433,8 +431,9 @@ def hls_create_playlist_worker(
     let content = read_playlist()
 
     if
-      content != "" and not confirmed(content)
+      content != "" and content != confirmed()
     then
+      confirmed := ""
       let required = hls_playlist_segment_names(content)
       list.iter(
         fun (segment) ->
@@ -486,6 +485,7 @@ def hls_create_playlist_worker(
           failed_passes := 0
           last_error := ""
         end
+        confirmed := content
       end
     end
   end

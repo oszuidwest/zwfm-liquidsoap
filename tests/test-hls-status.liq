@@ -18,9 +18,7 @@ def mirror_worker(error_code, segments, playlists, published_at) =
     ...hls_create_playlist_worker("test.m3u8"),
     error = ref(error_code),
     pending = fun () -> {segments = segments, playlists = playlists},
-    published_at = ref(published_at),
-    recovered_uploads = ref(0),
-    expired_segments = ref(0)
+    published_at = ref(published_at)
   }
 end
 
