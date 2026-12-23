@@ -127,7 +127,7 @@ assert(list.length(calls()) == 3)
 fake_now := 1011.0
 worker.run()
 assert(list.length(calls()) == 4)
-assert(has_message("attempt=4"))
+assert(has_message("failed_passes=4"))
 assert(worker.error() == "upload_failed")
 fail_files := false
 fake_now := 1015.0
@@ -140,7 +140,7 @@ assert(worker.published_at() == 1004.0)
 assert(worker.recovered_uploads() == 1)
 assert(
   has_message(
-    "#{a} after 4 failed attempt(s)"
+    "#{playlist_name} after 4 failed pass(es)"
   )
 )
 
@@ -205,12 +205,12 @@ calls := []
 outage.run()
 assert(calls() == [d, playlist_name])
 assert(outage.expired_segments() == 2)
-assert(outage.recovered_uploads() == 0)
+assert(outage.recovered_uploads() == 1)
 list.iter(
   fun (message) -> assert(has_message(message)),
   [
-    "segment expired for #{b} after 21 failed attempt(s)",
-    "segment expired for #{c} after 0 failed attempt(s)",
+    "segment expired for #{b}",
+    "segment expired for #{c}",
     "remote delivery unknown"
   ]
 )
@@ -254,32 +254,28 @@ assert(calls() == [a, playlist_name])
 
 # Health sums worker counters; freshness excludes the static master playlist.
 let master = hls_create_playlist_worker(hls_main_playlist_name)
-hls_mirror_health_tick(master, [worker, outage], {error = fun () -> ""})
-assert(hls_health().mirror.recovered_uploads == 2)
+hls_mirror_health_tick(master, [worker, outage])
+assert(hls_health().mirror.recovered_uploads == 3)
 assert(hls_health().mirror.expired_segments == 2)
 assert(hls_mirror_last_published_at() == 1012.0)
 
 # The retry ceiling applies to the first retry too.
-let short_calls = ref(0)
 let short =
-  hls_create_mirror_worker(
-    "short interval",
-    retry_delay_max=0.5,
+  hls_create_playlist_worker(
+    playlist_name,
     now=fake_now,
+    put_file=put_file,
+    put_data=put_data,
     report=report,
-    fun (on_error) ->
-      begin
-        short_calls := short_calls() + 1
-        on_error(
-          "upload_failed",
-          "simulated timeout"
-        )
-      end
+    retry_delay_max=0.5
   )
+fail_files := true
+calls := []
 short.run()
 fake_now := fake_now() + 0.5
 short.run()
-assert(short_calls() == 2)
+assert(calls() == [a, a])
+fail_files := false
 
 # Segments go to UTC hour folders; playlists point there.
 assert(

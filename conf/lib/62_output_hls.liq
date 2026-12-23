@@ -33,10 +33,8 @@ let hls_mirror_pending = ref({segments = 0, playlists = 0})
 let hls_stale_after_seconds = max(15.0, HLS_SEGMENT_DURATION * 4.0)
 
 let hls_mirror_cleanup_interval = 300.0
-let hls_mirror_retry_delay_initial = 1.0
-let hls_mirror_retry_delay_max = 30.0
 
-# Publication must recover within a live window; cleanup may back off longer.
+# Publication must recover within a live window.
 let hls_publication_retry_delay_max = max(0.1, min(4.0, HLS_SEGMENT_DURATION))
 let hls_publication_timeout = max(0.1, min(10.0, HLS_SEGMENT_DURATION))
 
@@ -346,54 +344,6 @@ def hls_playlist_segment_names(content) =
   )
 end
 
-# Retry failures with bounded exponential backoff.
-def hls_create_mirror_worker(
-  what,
-  ~retry_delay_max=hls_mirror_retry_delay_max,
-  ~now=fun () -> time(),
-  ~report=hls_log,
-  pass
-) =
-  let last_error = ref("")
-  let retry_at = ref(0.0)
-  let initial_delay = min(hls_mirror_retry_delay_initial, retry_delay_max)
-  let retry_delay = ref(initial_delay)
-
-  def run() =
-    if
-      now() >= retry_at()
-    then
-      let pass_error = ref("")
-      def on_error(code, reason) =
-        pass_error := code
-        report(2, reason)
-      end
-
-      # Uncaught exceptions stop the recurring task.
-      try
-        pass(on_error)
-      catch err do
-        on_error(
-          "worker_failed",
-          "HLS #{what} error: #{err.kind}: #{err.message}"
-        )
-      end
-
-      last_error := pass_error()
-      if
-        pass_error() != ""
-      then
-        retry_at := now() + retry_delay()
-        retry_delay := min(retry_delay() * 2.0, retry_delay_max)
-      else
-        retry_delay := initial_delay
-      end
-    end
-  end
-
-  {run = run, error = last_error}
-end
-
 def hls_start_worker(every, worker) =
   thread.run(fast=false, delay=every, every=every, worker.run)
   worker
@@ -406,7 +356,8 @@ def hls_create_playlist_worker(
   ~now=fun () -> time(),
   ~put_file=hls_put_file,
   ~put_data=hls_put_data,
-  ~report=hls_log
+  ~report=hls_log,
+  ~retry_delay_max=hls_publication_retry_delay_max
 ) =
   let synced_segments = ref([])
   let synced_playlist = ref("")
@@ -414,7 +365,9 @@ def hls_create_playlist_worker(
   let published_at = ref(null)
   let recovered_uploads = ref(0)
   let expired_segments = ref(0)
-  let failures = ref([])
+  let last_error = ref("")
+  let failed_passes = ref(0)
+  let retry_at = ref(0.0)
 
   def read_snapshot() =
     let local_path = "#{HLS_DIR}/#{name}"
@@ -427,37 +380,16 @@ def hls_create_playlist_worker(
     end
   end
 
-  def failed_attempts(remote_name) =
-    list.assoc(default=0, remote_name, failures())
-  end
-
-  # Uploaders report failures through on_error rather than raising.
-  def attempt(remote_name, upload, on_error) =
-    let previous = failed_attempts(remote_name)
-    let ok =
-      upload(
-        fun (code, reason) ->
-          on_error(
-            code,
-            "#{reason}; attempt=#{previous + 1}"
-          )
-      )
-    failures := list.assoc.remove(remote_name, failures())
-    if
-      not ok
-    then
-      failures := [(remote_name, previous + 1), ...failures()]
-    elsif
-      previous > 0
-    then
-      recovered_uploads := recovered_uploads() + 1
-      report(
-        3,
-        "HLS mirror upload recovered for #{remote_name} after #{previous} failed \
-         attempt(s)"
-      )
-    end
-    ok
+  # A pass stops at its first failure, so this runs at most once per pass.
+  def on_error(code, reason) =
+    last_error := code
+    retry_at :=
+      now() + min(retry_delay_max, pow(2.0, float_of_int(failed_passes())))
+    failed_passes := failed_passes() + 1
+    report(
+      2,
+      "#{reason}; failed_passes=#{failed_passes()}"
+    )
   end
 
   # Sample the live window even during uploads.
@@ -477,7 +409,7 @@ def hls_create_playlist_worker(
     }
   end
 
-  def pass(on_error) =
+  def pass() =
     let snapshot = read_snapshot()
 
     if
@@ -497,12 +429,9 @@ def hls_create_playlist_worker(
             expired_segments := expired_segments() + 1
             report(
               2,
-              "HLS mirror segment expired for #{segment} after #{
-                failed_attempts(segment)
-              } failed attempt(s): left live playlist without confirmed upload; \
-               remote delivery unknown"
+              "HLS mirror segment expired for #{segment}: left live playlist \
+               without confirmed upload; remote delivery unknown"
             )
-            failures := list.assoc.remove(segment, failures())
           end,
         expired
       )
@@ -513,45 +442,61 @@ def hls_create_playlist_worker(
       def upload(segment) =
         list.mem(segment, synced_segments())
         or begin
-          let ok =
-            attempt(
-              segment,
-              fun (on_error) ->
-                put_file("#{HLS_DIR}/#{segment}", on_error=on_error),
-              on_error
-            )
+          let ok = put_file("#{HLS_DIR}/#{segment}", on_error=on_error)
           if ok then synced_segments := [segment, ...synced_segments()] end
           ok
         end
       end
 
+      # Only a fully published playlist ends an outage; a missing one does not.
       if
         list.for_all(upload, required)
-        and synced_playlist() != snapshot.content
-        and attempt(
-          snapshot.name,
-          fun (on_error) ->
-            put_data(
-              snapshot.name,
-              hls_remote_playlist(snapshot.content),
-              on_error=on_error
-            ),
-          on_error
+        and (
+          synced_playlist() == snapshot.content
+          or put_data(
+            snapshot.name,
+            hls_remote_playlist(snapshot.content),
+            on_error=on_error
+          )
         )
       then
         synced_playlist := snapshot.content
         published_at := hls_segment_time(list.last(default="", required))
+        if
+          failed_passes() > 0
+        then
+          recovered_uploads := recovered_uploads() + 1
+          report(
+            3,
+            "HLS mirror upload recovered for #{name} after #{failed_passes()} \
+             failed pass(es)"
+          )
+        end
+        failed_passes := 0
+        last_error := ""
       end
     end
   end
 
-  hls_create_mirror_worker(
-    "#{name} mirror",
-    retry_delay_max=hls_publication_retry_delay_max,
-    now=now,
-    report=report,
-    pass
-  ).{
+  def run() =
+    if
+      now() >= retry_at()
+    then
+      # Uncaught exceptions stop the recurring task.
+      try
+        pass()
+      catch err do
+        on_error(
+          "worker_failed",
+          "HLS #{name} mirror error: #{err.kind}: #{err.message}"
+        )
+      end
+    end
+  end
+
+  {
+    run = run,
+    error = last_error,
     synced_playlist = synced_playlist,
     pending = pending,
     published_at = published_at,
@@ -595,16 +540,13 @@ def hls_mirror_cleanup_pass(now, delete) =
   clean(max(hls_mirror_cleaned_hour(), cutoff - 24))
 end
 
-def hls_mirror_health_tick(main_worker, variant_workers, cleanup_worker) =
+def hls_mirror_health_tick(main_worker, variant_workers) =
   let workers = [main_worker, ...variant_workers]
   hls_mirror_error :=
     list.find(
       default="",
       fun (code) -> code != "",
-      [
-        cleanup_worker.error(),
-        ...list.map(fun (worker) -> worker.error(), workers)
-      ]
+      list.map(fun (worker) -> worker.error(), workers)
     )
   hls_mirror_pending :=
     list.fold(
@@ -841,28 +783,24 @@ def output_hls_stream(audio_source) =
           ready=fun () -> hls_variants_published(hls_variant_workers)
         )
       )
-    let hls_cleanup_worker =
-      hls_start_worker(
-        hls_mirror_cleanup_interval,
-        hls_create_mirror_worker(
-          "mirror cleanup",
-          fun (_) -> hls_mirror_cleanup_pass(time(), hls_delete_folder)
-        )
+    thread.run(
+      fast=false,
+      delay=hls_mirror_cleanup_interval,
+      every=hls_mirror_cleanup_interval,
+      hls_guard_task(
+        "mirror cleanup",
+        fun () -> hls_mirror_cleanup_pass(time(), hls_delete_folder)
       )
+    )
 
-    # Keep health sampling independent of blocked upload and cleanup workers.
+    # Keep health sampling independent of blocked upload workers.
     thread.run(
       fast=true,
       delay=1.0,
       every=1.0,
       hls_guard_task(
         "mirror health",
-        fun () ->
-          hls_mirror_health_tick(
-            hls_main_worker,
-            hls_variant_workers,
-            hls_cleanup_worker
-          )
+        fun () -> hls_mirror_health_tick(hls_main_worker, hls_variant_workers)
       )
     )
   else
