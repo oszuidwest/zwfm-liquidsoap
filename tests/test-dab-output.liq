@@ -164,9 +164,9 @@ let mixed =
   ["tcp://192.0.2.20:9175", "tcp://192.0.2.30:9177", "tcp://192.0.2.10:9171"]
 let stalled = ss_line(peer="192.0.2.30:9177", 300, 200)
 dab_ack_progress := []
-ignore(check(destinations=mixed, 90, ""))
 ignore(check(destinations=mixed, 100, stalled))
 let mixed_records = check(destinations=mixed, 107, stalled ^ healthy)
+assert(list.length(dab_ack_progress()) == 3)
 
 # Check the actual failed tick, including placeholders and public text.
 dab_ack_monitor_running := true

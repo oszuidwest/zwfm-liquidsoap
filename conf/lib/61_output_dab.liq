@@ -166,7 +166,8 @@ def dab_check_tcp_destination(now, conn, destination) =
   let sent = metrics?.bytes_sent ?? 0
   let acked = metrics?.bytes_acked ?? 0
   let initial = {connection = connection, acked = 0, since = now}
-  let previous = list.assoc(default=initial, destination, dab_ack_progress())
+  let history = dab_ack_progress()
+  let previous = list.assoc(default=initial, destination, history)
 
   # A lower counter means a new connection that got the same ports.
   let reconnected =
@@ -178,10 +179,7 @@ def dab_check_tcp_destination(now, conn, destination) =
   let advanced = sent > 0 and acked > max(1, previous.acked)
   let progress = advanced ? {...initial, acked = acked} : previous
   dab_ack_progress :=
-    [
-      (destination, progress),
-      ...list.assoc.remove(destination, dab_ack_progress())
-    ]
+    [(destination, progress), ...list.assoc.remove(destination, history)]
 
   let age = now - progress.since
   let proven = progress.acked > 0
@@ -245,9 +243,9 @@ end
 # Unmonitored destinations do not count towards the overall status.
 def dab_overall_status(destinations) =
   let statuses =
-    list.filter(
-      fun (status) -> status != "unmonitored",
-      list.map(fun (d) -> d.status, destinations)
+    list.filter_map(
+      fun (d) -> d.status != "unmonitored" ? d.status : null,
+      destinations
     )
   let first = list.hd(default="unmonitored", statuses)
   list.for_all(fun (status) -> status == first, statuses) ? first : "degraded"
