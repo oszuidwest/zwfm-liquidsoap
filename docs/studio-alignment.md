@@ -20,7 +20,7 @@ Liquidsoap measures stereo levels over each 20 ms frame and its last 10 ms. It r
 - If the first search fails, the comparison grows to 3 seconds. After five seconds without progress, retries search almost 1 second either way.
 - An offset above 3 ms needs three agreeing readings before the standby moves, or two during initial acquisition while A waits. A smaller correction can follow a single reading.
 - Once a returning A is close, each check covers the last 0.4 to 0.8 seconds. A failed check is retried after 0.4 seconds, a wide search after 2 seconds.
-- With A on air, it measures about every 2 seconds for 40 seconds after a gap or skip, then every 8 seconds. A failed check or a possible jump is checked again sooner.
+- With A on air, it measures about every 2.5 seconds for 40 seconds after a gap or skip, then every 8 seconds. A failed check or a possible jump is checked again sooner, unless nothing has matched for 88 seconds.
 
 A gap, skip or shift requires fresh audio from A, and an uncertain match never counts as aligned.
 
