@@ -199,6 +199,14 @@ assert(outage.published_at() == 1000.0)
 assert(outage.expired_segments() == 0)
 ignore(write_playlist([d]))
 assert(outage.pending() == {segments = 1, playlists = 1})
+
+# A playlist that is briefly missing does not end the outage.
+file.remove("#{HLS_DIR}/#{playlist_name}")
+fake_now := fake_now() + 4.0
+outage.run()
+assert(outage.error() == "upload_failed")
+assert(outage.recovered_uploads() == 0)
+ignore(write_playlist([d]))
 fail_files := false
 fake_now := fake_now() + 4.0
 calls := []
@@ -225,10 +233,18 @@ exception_worker.run()
 assert(exception_worker.error() == "worker_failed")
 assert(exception_worker.published_at() == null)
 raise_exception := false
+
+# An outage counts once, whatever failed during it.
+fail_playlist := true
 fake_now := fake_now() + 1.0
+exception_worker.run()
+assert(exception_worker.error() == "upload_failed")
+fail_playlist := false
+fake_now := fake_now() + 2.0
 exception_worker.run()
 assert(exception_worker.error() == "")
 assert(exception_worker.published_at() == 1000.0)
+assert(exception_worker.recovered_uploads() == 1)
 
 # No uploads or publication time until the writer is ready.
 let ready = ref(false)
