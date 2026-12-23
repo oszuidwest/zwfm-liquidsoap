@@ -163,7 +163,7 @@ def align_studio_inputs(a, b, radio) =
         radio.held(),
         now=now,
         on_b=on_b,
-        a_ready=a.is_ready(),
+        a_ready=a_ready,
         aligned={current(aligned()) ? aligned() : -1}
       )
     history := (now, b_stepped ? [] : values)
