@@ -125,9 +125,9 @@ end
 # Only an exact address matches a shared port, even when one IP ends in the other.
 let shared = ["tcp://92.0.2.10:9171", "tcp://192.0.2.10:9171"]
 assert(statuses(shared, healthy) == ("degraded", ["down", "ok"]))
-let names = ["tcp://localhost:9171", "tcp://unknown.invalid:9171"]
+let names = ["tcp://unknown.invalid:9171", "tcp://localhost:9171"]
 let loopback = ss_line(peer="127.0.0.1:9171", 100, 101)
-assert(statuses(names, loopback) == ("degraded", ["ok", "down"]))
+assert(statuses(names, loopback) == ("degraded", ["down", "ok"]))
 
 # One connection never counts for two destinations.
 let twice = ["tcp://localhost:9171", "tcp://127.0.0.1:9171"]
@@ -137,11 +137,11 @@ assert(statuses(twice, loopback ^ second) == ("degraded", ["ok", "starting"]))
 
 # A known connection needs no lookup, so failing DNS cannot take it down.
 let known = {connection = "c3", acked = 1, since = 100}
-dab_ack_progress := [(list.nth(names, 1), known)]
+dab_ack_progress := [(list.hd(names), known)]
 let kept = check(destinations=names, 100, other ^ loopback)
 assert_equal(
   list.map(fun (d) -> (d.status, d.bytes_sent), kept),
-  [("ok", null(100)), ("ok", null(200))]
+  [("ok", null(200)), ("ok", null(100))]
 )
 
 # Unique ports work without DNS. Mixed starting and ok is degraded.
