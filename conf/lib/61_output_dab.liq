@@ -51,26 +51,34 @@ def dab_edi_args(destinations) =
 end
 
 let dab_no_socket =
-  {address = "", port = "", tcp_state = (null : string?), metrics = null}
+  {
+    address = "",
+    port = "",
+    connection = "",
+    tcp_state = (null : string?),
+    metrics = null
+  }
 
-# ODR-AudioEnc only connects over IPv4, so a peer is always address:port.
+# ODR-AudioEnc only connects over IPv4, so a peer is always address:port. The
+# socket cookie (sk) identifies a connection; ports and addresses can return.
 def dab_parse_encoder_sockets(ss_output) =
   def parse(line) =
-    let [state, _, queue, local, peer, ..._] = r/ +/.split(line)
+    let [state, _, queue, _, peer, ..._] = r/ +/.split(line)
     let [address, port] = r/:/.split(peer)
+    let cookie = r/ sk:(\S+)/.exec(line)
     def counter(pattern) =
       int_of_string(list.assoc(default="0", 1, pattern.exec(line)))
     end
     {
       address = address,
       port = port,
+      connection = cookie[1],
       tcp_state = null(state),
       metrics =
         if
           state == "ESTAB"
         then
           {
-            connection = "#{local}>#{peer}",
             bytes_sent = counter(r/ bytes_sent:(\d+)/),
             bytes_acked = counter(r/ bytes_acked:(\d+)/),
             send_queue_bytes = int_of_string(queue),
@@ -88,7 +96,7 @@ end
 # With --foreground, timeout reaps ss itself; Liquidsoap runs as PID 1 and would
 # leave a zombie.
 def dab_read_encoder_sockets(
-  ~command="exec timeout --foreground -s KILL 4 ss -tinpHO"
+  ~command="exec timeout --foreground -s KILL 4 ss -teinpHO"
 ) =
   # A child that exits before Liquidsoap has closed its stdin makes process.run
   # fail, so the shell waits for that first.
@@ -143,13 +151,12 @@ def dab_find_socket(sockets, destination, hostname, port, shared_port) =
   let sockets = list.filter(fun (conn) -> conn.port == port, sockets)
   let owners =
     list.map(
-      fun ((owner, progress)) -> (null(progress.connection), owner),
+      fun ((owner, progress)) -> (progress.connection, owner),
       dab_ack_progress()
     )
   def owned_by(owner) =
     list.filter(
-      fun (conn) ->
-        list.assoc(default="", conn.metrics?.connection, owners) == owner,
+      fun (conn) -> list.assoc(default="", conn.connection, owners) == owner,
       sockets
     )
   end
@@ -174,17 +181,15 @@ end
 
 def dab_check_tcp_destination(now, conn, destination) =
   let metrics = conn.metrics
-  let connection = metrics?.connection ?? ""
-  let connected = connection != ""
+  let connected = null.defined(metrics)
+  let connection = connected ? conn.connection : ""
   let sent = metrics?.bytes_sent ?? 0
   let acked = metrics?.bytes_acked ?? 0
   let initial = {connection = connection, acked = 0, since = now}
   let history = dab_ack_progress()
   let previous = list.assoc(default=initial, destination, history)
 
-  # A lower counter means a new connection that got the same ports.
-  let reconnected =
-    connected and (previous.connection != connection or acked < previous.acked)
+  let reconnected = connected and previous.connection != connection
   let previous =
     if previous.since > now or reconnected then initial else previous end
 

@@ -33,20 +33,19 @@ end
 assert_invalid_destinations("tcp://one.example:9001,,tcp://two.example:9002")
 assert_invalid_destinations("tcp://one.example:9001,")
 
-# One line of `ss -tinpHO`.
+# One line of `ss -teinpHO`.
 def ss_line(
   ~state="ESTAB",
   ~peer="192.0.2.10:9171",
-  ~local_port=41000,
+  ~sk="a1",
   ~program="odr-audioenc",
   sent,
   acked
 ) =
-  "#{state}   0      1745    10.0.0.2:#{local_port}   #{peer}  users:((\"#{
+  "#{state}   0      1745    10.0.0.2:41000   #{peer}  users:((\"#{
     program
-  }\",pid=4242,fd=5)) cubic bytes_sent:#{sent} bytes_retrans:9 bytes_acked:#{
-    acked
-  } unacked:1 retrans:0/3 rcv_space:14480\n"
+  }\",pid=4242,fd=5)) sk:#{sk} cubic bytes_sent:#{sent} bytes_retrans:9 \
+   bytes_acked:#{acked} unacked:1 retrans:0/3 rcv_space:14480\n"
 end
 
 def check(~destinations=["tcp://192.0.2.10:9171"], now, ss_output) =
@@ -86,20 +85,18 @@ expect(114, stuck, "down", "ESTAB", 14, "ack_stalled")
 expect(115, ss_line(200, 201), "ok", "ESTAB", 0, null)
 expect(116, "", "down", null, null, "no_socket")
 
-# A lower counter on the same ports is a new connection.
-expect(117, ss_line(100, 1), "starting", "ESTAB", 0, null)
-
 # A new connection gets its own grace. The handshake byte is not data.
-let handshake = ss_line(local_port=42000, 100, 1)
+let handshake = ss_line(sk="b2", 100, 1)
 expect(200, handshake, "starting", "ESTAB", 0, null)
 expect(203, handshake, "starting", "ESTAB", 3, null)
 expect(203, "", "down", null, null, "no_socket")
 expect(204, handshake, "degraded", "ESTAB", 4, "ack_stalled")
 expect(214, handshake, "down", "ESTAB", 14, "ack_stalled")
 
-# A different peer can reuse a local port. A clock step cannot give negative age.
-expect(300, ss_line(local_port=42000, 200, 201), "ok", "ESTAB", 0, null)
-let other = ss_line(peer="192.0.2.11:9171", local_port=42000, 200, 201)
+# A new connection can have the same counters. A clock step cannot give negative
+# age.
+expect(300, ss_line(sk="b2", 200, 201), "ok", "ESTAB", 0, null)
+let other = ss_line(sk="c3", 200, 201)
 expect(320, other, "ok", "ESTAB", 0, null)
 expect(310, other, "ok", "ESTAB", 0, null)
 expect(315, other, "degraded", "ESTAB", 5, "ack_stalled")
@@ -107,8 +104,8 @@ expect(315, other, "degraded", "ESTAB", 5, "ack_stalled")
 # Before the first connection, missing and half-open sockets share one grace.
 dab_ack_progress := []
 let pending = ss_line(state="SYN-SENT", 0, 0)
-expect(400, "", "starting", null, null, null)
-expect(403, pending, "starting", "SYN-SENT", null, null)
+expect(400, pending, "starting", "SYN-SENT", null, null)
+expect(403, "", "starting", null, null, null)
 expect(404, pending, "down", "SYN-SENT", null, "tcp_not_established")
 
 # ACKs alone cannot prove progress without bytes sent.
@@ -135,18 +132,17 @@ assert(statuses(names, loopback) == ("degraded", ["ok", "down"]))
 # One connection never counts for two destinations.
 let twice = ["tcp://localhost:9171", "tcp://127.0.0.1:9171"]
 assert(statuses(twice, loopback) == ("degraded", ["ok", "down"]))
-let second = ss_line(local_port=42000, peer="127.0.0.1:9171", 0, 1)
+let second = ss_line(sk="b2", peer="127.0.0.1:9171", 0, 1)
 assert(statuses(twice, loopback ^ second) == ("degraded", ["ok", "starting"]))
 
 # A known connection needs no lookup, so failing DNS cannot take it down.
-let known =
-  {connection = "10.0.0.2:41000>192.0.2.10:9171", acked = 1, since = 100}
+let known = {connection = "a1", acked = 1, since = 100}
 dab_ack_progress := [(list.nth(names, 1), known)]
 let kept =
   check(
     destinations=names,
     100,
-    healthy ^ ss_line(peer="127.0.0.1:9171", 200, 201)
+    healthy ^ ss_line(sk="b2", peer="127.0.0.1:9171", 200, 201)
   )
 assert_equal(
   list.map(fun (d) -> (d.status, d.bytes_sent), kept),
