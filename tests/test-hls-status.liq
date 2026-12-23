@@ -52,7 +52,7 @@ let oldest_worker = mirror_worker("upload_failed", 1, 0, now - 5.0)
 let newest_worker = mirror_worker("", 2, 1, now)
 let current_worker = mirror_worker("", 0, 0, now)
 let unpublished_worker = mirror_worker("", 0, 0, null)
-let stale_worker = mirror_worker("", 0, 0, now - hls_stale_after_seconds - 1.0)
+let stale_worker = mirror_worker("", 1, 0, now - hls_stale_after_seconds - 1.0)
 hls_mirror_workers := [newest_worker, current_worker, oldest_worker]
 let failing = hls_health().mirror
 assert(failing.error == "upload_failed")
@@ -64,8 +64,8 @@ hls_mirror_workers := [oldest_worker, current_worker, unpublished_worker]
 assert(hls_health().mirror.error == "upload_failed")
 assert(not null.defined(hls_health().mirror.published_age_seconds))
 
-hls_mirror_workers := [mirror_worker("", 1, 0, now), current_worker]
-
+# The static master playlist counts as pending work but not for freshness.
+hls_mirror_workers := [stale_worker, current_worker]
 let healthy = hls_health()
 assert(healthy.status == "ok")
 assert(healthy.local.status == "ok")
@@ -88,12 +88,10 @@ assert(string.contains(substring="\"pending_segments\":1", encoded))
 assert(not string.contains(substring="\"sync_age_seconds\":", encoded))
 assert(string.contains(substring="\"published_age_seconds\":", encoded))
 
-# Freshness follows the stalest variant and excludes the static master playlist.
+# Freshness follows the stalest variant.
 hls_mirror_workers := [current_worker, stale_worker, current_worker]
 assert(hls_health().mirror.status == "degraded")
 assert(hls_health().mirror.error == "stalled")
-hls_mirror_workers := [stale_worker, current_worker]
-assert(hls_health().mirror.status == "ok")
 
 # Exceptions do not leave a guarded task, so its thread keeps running.
 let failing_task =
