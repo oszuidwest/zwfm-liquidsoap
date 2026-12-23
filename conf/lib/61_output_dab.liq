@@ -30,12 +30,6 @@ let dab_encoder_error_at = ref(0.0)
 let dab_ack_monitor_running = ref(false)
 on_shutdown(fun () -> dab_ack_monitor_running := false)
 
-# A child that exits before Liquidsoap has closed its stdin makes process.run
-# fail, so the shell waits for that first. With --foreground, timeout reaps ss
-# itself; Liquidsoap runs as PID 1 and would leave a zombie.
-let dab_ss_command =
-  "read -r _; exec timeout --foreground -s KILL 4 ss -tinpHO"
-
 # Track the last established socket and ACK progress per destination.
 let dab_ack_progress = ref([])
 
@@ -99,17 +93,20 @@ def dab_parse_encoder_sockets(ss_output) =
         end
     }
   end
-  list.map(
-    parse,
-    list.filter(
-      fun (line) -> r/"odr-audioenc"/.test(line),
-      string.split(separator="\n", ss_output)
-    )
-  )
+  list.map(parse, list.filter(r/"odr-audioenc"/.test, r/\n/.split(ss_output)))
 end
 
-def dab_read_encoder_sockets(command) =
-  let result = process.run(command)
+# With --foreground, timeout reaps ss itself; Liquidsoap runs as PID 1 and would
+# leave a zombie.
+def dab_read_encoder_sockets(
+  ~command="exec timeout --foreground -s KILL 4 ss -tinpHO"
+) =
+  # A child that exits before Liquidsoap has closed its stdin makes process.run
+  # fail, so the shell waits for that first.
+  let result =
+    process.run(
+      "read -r _; #{command}"
+    )
   if
     result.status != "exit" or result.status.code != 0
   then
@@ -292,7 +289,7 @@ def dab_destination_problems(destinations) =
 end
 
 # Aggregate failure details are log-only.
-def dab_set_ack_status(~failure=null, ~detail="", destinations) =
+def dab_set_ack_status(~failure=null, ~detail=null, destinations) =
   let status = dab_overall_status(destinations)
 
   # Log details only when health changes.
@@ -302,18 +299,11 @@ def dab_set_ack_status(~failure=null, ~detail="", destinations) =
     status != previous.status
     or problems != dab_destination_problems(previous.destinations)
   then
+    let message = detail ?? problems
     let reason =
-      if
-        null.defined(failure)
-      then
-        " (#{detail})"
-      elsif
-        problems != ""
-      then
-        " (#{problems})"
-      else
-        ""
-      end
+      message == ""
+        ? ""
+        : " (#{message})"
     log(
       label="dab",
       "TCP ACK monitor: #{previous.status} -> #{status}#{reason}",
@@ -372,7 +362,7 @@ def dab_status_text() =
   )
 end
 
-def dab_ack_monitor_tick(~read={dab_read_encoder_sockets(dab_ss_command)}) =
+def dab_ack_monitor_tick(~read_sockets={dab_read_encoder_sockets()}) =
   if
     dab_ack_monitor_running()
   then
@@ -380,7 +370,7 @@ def dab_ack_monitor_tick(~read={dab_read_encoder_sockets(dab_ss_command)}) =
       dab_set_ack_status(
         dab_check_destinations(
           int_of_float(time()),
-          read(),
+          read_sockets(),
           dab_destination_urls(DAB_EDI_DESTINATIONS)
         )
       )

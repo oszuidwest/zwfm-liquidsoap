@@ -90,7 +90,6 @@ expect(116, "", "down", null, null, "no_socket")
 
 # A lower counter on the same ports is a new connection.
 expect(117, ss_line(100, 1), "starting", "ESTAB", 0, null)
-expect(118, ss_line(200, 201), "ok", "ESTAB", 0, null)
 
 # A new connection gets its own grace. The handshake byte is not data.
 let handshake = ss_line(local_port=42000, 100, 1)
@@ -101,8 +100,8 @@ expect(204, handshake, "degraded", "ESTAB", 4, "ack_stalled")
 expect(214, handshake, "down", "ESTAB", 14, "ack_stalled")
 
 # A different peer can reuse a local port. A clock step cannot give negative age.
-expect(300, healthy, "ok", "ESTAB", 0, null)
-let other = ss_line(peer="192.0.2.11:9171", 50, 51)
+expect(300, ss_line(local_port=42000, 200, 201), "ok", "ESTAB", 0, null)
+let other = ss_line(peer="192.0.2.11:9171", local_port=42000, 200, 201)
 expect(320, other, "ok", "ESTAB", 0, null)
 expect(310, other, "ok", "ESTAB", 0, null)
 expect(315, other, "degraded", "ESTAB", 5, "ack_stalled")
@@ -173,13 +172,7 @@ let mixed_records = check(destinations=mixed, 107, stalled ^ healthy)
 dab_ack_monitor_running := true
 dab_ack_progress := []
 def tick(command) =
-  dab_ack_monitor_tick(
-    read={
-      dab_read_encoder_sockets(
-        "read -r _; #{command}"
-      )
-    }
-  )
+  dab_ack_monitor_tick(read_sockets={dab_read_encoder_sockets(command=command)})
 end
 tick("false")
 assert(
@@ -211,7 +204,7 @@ def interrupted() =
   dab_ack_monitor_running := false
   error.raise(error.failure, "interrupted")
 end
-dab_ack_monitor_tick(read=interrupted)
+dab_ack_monitor_tick(read_sockets=interrupted)
 tick("true")
 assert(dab_ack_status().status == "ok")
 
