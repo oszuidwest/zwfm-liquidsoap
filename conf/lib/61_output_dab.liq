@@ -150,15 +150,9 @@ end
 def dab_find_socket(sockets, destination, hostname, port, shared_port) =
   let sockets = list.filter(fun (conn) -> conn.port == port, sockets)
   let owners =
-    list.map(
-      fun ((owner, progress)) -> (progress.connection, owner),
-      dab_ack_progress()
-    )
+    list.map(fun ((owner, ack)) -> (ack.connection, owner), dab_ack_progress())
   def owned_by(owner) =
-    list.filter(
-      fun (conn) -> list.assoc(default="", conn.connection, owners) == owner,
-      sockets
-    )
+    list.filter(fun (conn) -> owners[conn.connection] == owner, sockets)
   end
   let known = shared_port ? owned_by(destination) : sockets
   let unowned = owned_by("")
