@@ -34,16 +34,14 @@ on_shutdown(fun () -> dab_ack_monitor_running := false)
 let dab_ack_progress = ref([])
 
 def dab_destination_urls(destinations) =
-  list.map(
-    fun (destination) -> string.trim(destination),
-    string.split(separator=",", destinations)
-  )
+  list.map(string.trim, string.split(separator=",", destinations))
 end
 
+let dab_urls = dab_destination_urls(DAB_EDI_DESTINATIONS)
+
 def dab_edi_args(destinations) =
-  let destinations = dab_destination_urls(destinations)
   if
-    list.exists(fun (destination) -> destination == "", destinations)
+    list.mem("", destinations)
   then
     failwith(
       "Invalid DAB EDI destinations: empty destination"
@@ -134,7 +132,7 @@ def dab_configured_destinations(~failure=null, status) =
   list.map(
     fun (destination) ->
       dab_destination_record(failure=failure, destination, status),
-    dab_destination_urls(DAB_EDI_DESTINATIONS)
+    dab_urls
   )
 end
 
@@ -344,11 +342,7 @@ def dab_ack_monitor_tick(~read_sockets={dab_read_encoder_sockets()}) =
   then
     try
       dab_set_ack_status(
-        dab_check_destinations(
-          int_of_float(time()),
-          read_sockets(),
-          dab_destination_urls(DAB_EDI_DESTINATIONS)
-        )
+        dab_check_destinations(int_of_float(time()), read_sockets(), dab_urls)
       )
     catch err do
       if
@@ -389,7 +383,7 @@ def output_dab_stream(audio_source) =
           if DAB_METADATA_SIZE != "" then DAB_METADATA_SIZE else "8" end
         ["--pad=#{pad_size}", "--pad-socket=#{DAB_METADATA_SOCKET}"]
       end
-    let edi_args = dab_edi_args(DAB_EDI_DESTINATIONS)
+    let edi_args = dab_edi_args(dab_urls)
     let odr_command =
       process.quote.command(
         "/usr/local/bin/odr-audioenc",

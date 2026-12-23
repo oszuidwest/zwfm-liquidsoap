@@ -6,7 +6,7 @@ let DAB_ACK_STARTUP_GRACE_SECONDS = 3
 let DAB_ACK_MONITOR_ENABLED = true
 let DAB_BITRATE = ""
 let DAB_EDI_DESTINATIONS =
-  "tcp://192.0.2.10:9171, udp://192.0.2.11:9172"
+  " tcp://192.0.2.10:9171 , udp://192.0.2.11:9172 "
 let DAB_METADATA_SOCKET = ""
 let DAB_METADATA_SIZE = ""
 
@@ -15,16 +15,14 @@ let DAB_METADATA_SIZE = ""
 %include "../conf/lib/61_output_dab.liq"
 
 assert(
-  dab_edi_args(
-    " tcp://one.example:9001 , tcp://two.example:9002 "
-  ) ==
-    ["--edi=tcp://one.example:9001", "--edi=tcp://two.example:9002"]
+  dab_edi_args(dab_urls) ==
+    ["--edi=tcp://192.0.2.10:9171", "--edi=udp://192.0.2.11:9172"]
 )
 
 def assert_invalid_destinations(destinations) =
   let rejected =
     try
-      ignore(dab_edi_args(destinations))
+      ignore(dab_edi_args(dab_destination_urls(destinations)))
       false
     catch _ do
       true
