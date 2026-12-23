@@ -79,9 +79,14 @@ def put_data(remote_name, _, ~on_error) =
   )
 end
 
-def create_worker() =
+def create_worker(
+  ~ready={true},
+  ~retry_delay_max=hls_publication_retry_delay_max
+) =
   hls_create_playlist_worker(
     playlist_name,
+    ready=ready,
+    retry_delay_max=retry_delay_max,
     now=fake_now,
     put_file=put_file,
     put_data=put_data,
@@ -235,12 +240,17 @@ assert(exception_worker.published_at() == null)
 raise_exception := false
 
 # An outage counts once, whatever failed during it.
-fail_playlist := true
+fail_files := true
 fake_now := fake_now() + 1.0
 exception_worker.run()
 assert(exception_worker.error() == "upload_failed")
-fail_playlist := false
+fail_files := false
+fail_playlist := true
 fake_now := fake_now() + 2.0
+exception_worker.run()
+assert(exception_worker.recovered_uploads() == 0)
+fail_playlist := false
+fake_now := fake_now() + 4.0
 exception_worker.run()
 assert(exception_worker.error() == "")
 assert(exception_worker.published_at() == 1000.0)
@@ -248,15 +258,7 @@ assert(exception_worker.recovered_uploads() == 1)
 
 # No uploads or publication time until the writer is ready.
 let ready = ref(false)
-let waiting =
-  hls_create_playlist_worker(
-    playlist_name,
-    ready=ready,
-    now=fake_now,
-    put_file=put_file,
-    put_data=put_data,
-    report=report
-  )
+let waiting = create_worker(ready=ready)
 calls := []
 waiting.run()
 assert(waiting.error() == "")
@@ -276,15 +278,7 @@ assert(hls_health().mirror.expired_segments == 2)
 assert(hls_mirror_last_published_at() == 1012.0)
 
 # The retry ceiling applies to the first retry too.
-let short =
-  hls_create_playlist_worker(
-    playlist_name,
-    now=fake_now,
-    put_file=put_file,
-    put_data=put_data,
-    report=report,
-    retry_delay_max=0.5
-  )
+let short = create_worker(retry_delay_max=0.5)
 fail_files := true
 calls := []
 short.run()
