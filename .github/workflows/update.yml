@@ -85,8 +85,9 @@ jobs:
           git add Dockerfile docker-compose.yml
           git commit -m "chore(deps): bump liquidsoap from ${{ steps.current.outputs.version }} to ${{ steps.latest.outputs.version }}"
           git push
-          # A push with GITHUB_TOKEN does not start CI, a dispatch does.
+          # A push with GITHUB_TOKEN starts no workflows, a dispatch does.
           gh workflow run ci.yml --ref "$GITHUB_REF_NAME"
+          gh workflow run docker-security.yml --ref "$GITHUB_REF_NAME"
 
       - name: Summary
         run: |
