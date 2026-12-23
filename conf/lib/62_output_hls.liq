@@ -17,17 +17,14 @@ let hls_endpoint_host =
 
 # Store stable API codes per component; log full failure details.
 let hls_local_error = ref("")
-let hls_mirror_error = ref("")
 let hls_local_file_names = ref([])
 
-# Null timestamps mean no local update or acknowledged publication yet.
+# Null means no local update yet.
 let hls_local_last_update_at = ref(null)
-let hls_mirror_last_published_at = ref(null)
-let hls_mirror_recovered_uploads = ref(0)
-let hls_mirror_expired_segments = ref(0)
 let hls_started_at = ref(time())
 
-let hls_mirror_pending = ref({segments = 0, playlists = 0})
+# The master playlist worker comes first; empty until HLS starts.
+let hls_mirror_workers = ref([])
 
 # Allow at least four segment intervals for scheduling and upload jitter.
 let hls_stale_after_seconds = max(15.0, HLS_SEGMENT_DURATION * 4.0)
@@ -253,9 +250,49 @@ def hls_local_files(name_predicate) =
   )
 end
 
+# Null until every timestamp is known; otherwise the oldest.
+def hls_oldest(stamps) =
+  if
+    stamps != [] and list.for_all(null.defined, stamps)
+  then
+    list.fold(fun (oldest, s) -> min(oldest, null.get(s)), time(), stamps)
+  else
+    null
+  end
+end
+
 def hls_health() =
   let local_age = hls_progress_age(hls_local_last_update_at())
-  let published_age = hls_progress_age(hls_mirror_last_published_at())
+
+  let workers = hls_mirror_workers()
+  def sum(value, items) =
+    list.fold(fun (total, item) -> total + value(item), 0, items)
+  end
+  let mirror_error =
+    list.find(
+      default="",
+      fun (code) -> code != "",
+      list.map(fun (w) -> w.error(), workers)
+    )
+
+  # Published audio follows the stalest variant; the master playlist is static.
+  let published_age =
+    hls_progress_age(
+      hls_oldest(list.map(fun (w) -> w.published_at(), list.tl(workers)))
+    )
+
+  # An exception here must not break GET /status.
+  let pending =
+    try
+      list.map(fun (w) -> w.pending(), workers)
+    catch err do
+      hls_log(
+        2,
+        "HLS mirror health error: #{err.kind}: #{err.message}"
+      )
+      []
+    end
+
   let hls_dir_present = file.is_directory(HLS_DIR)
   let local_file_names =
     if hls_dir_present then hls_local_file_names() else [] end
@@ -274,7 +311,7 @@ def hls_health() =
       end,
       local_age
     )
-  let mirror = hls_component_health(hls_mirror_error(), published_age)
+  let mirror = hls_component_health(mirror_error, published_age)
   let statuses = [local.status, mirror.status]
   let status =
     if
@@ -310,10 +347,10 @@ def hls_health() =
         host = if hls_enabled then hls_endpoint_host else null end,
         storage_zone = if hls_enabled then HLS_BUNNY_STORAGE_ZONE else null end,
         published_age_seconds = published_age,
-        recovered_uploads = hls_mirror_recovered_uploads(),
-        expired_segments = hls_mirror_expired_segments(),
-        pending_segments = hls_mirror_pending().segments,
-        pending_playlists = hls_mirror_pending().playlists
+        recovered_uploads = sum(fun (w) -> w.recovered_uploads(), workers),
+        expired_segments = sum(fun (w) -> w.expired_segments(), workers),
+        pending_segments = sum(fun (p) -> p.segments, pending),
+        pending_playlists = sum(fun (p) -> p.playlists, pending)
       }
   }
 end
@@ -493,17 +530,6 @@ def hls_variants_published(variant_workers) =
   list.for_all(fun (worker) -> worker.synced_playlist() != "", variant_workers)
 end
 
-# Null until every timestamp is known; otherwise the oldest.
-def hls_oldest(stamps) =
-  if
-    stamps != [] and list.for_all(null.defined, stamps)
-  then
-    list.fold(fun (oldest, s) -> min(oldest, null.get(s)), time(), stamps)
-  else
-    null
-  end
-end
-
 # The hour after the last deleted folder.
 let hls_mirror_cleaned_hour = ref(0)
 
@@ -522,42 +548,6 @@ def hls_mirror_cleanup_pass(now, delete) =
     end
   end
   clean(max(hls_mirror_cleaned_hour(), cutoff - 24))
-end
-
-def hls_mirror_health_tick(main_worker, variant_workers) =
-  let workers = [main_worker, ...variant_workers]
-  hls_mirror_error :=
-    list.find(
-      default="",
-      fun (code) -> code != "",
-      list.map(fun (worker) -> worker.error(), workers)
-    )
-  hls_mirror_pending :=
-    list.fold(
-      fun (total, pending) ->
-        {
-          segments = total.segments + pending.segments,
-          playlists = total.playlists + pending.playlists
-        },
-      {segments = 0, playlists = 0},
-      list.map(fun (worker) -> worker.pending(), workers)
-    )
-  hls_mirror_recovered_uploads :=
-    list.fold(
-      fun (total, worker) -> total + worker.recovered_uploads(),
-      0,
-      workers
-    )
-  hls_mirror_expired_segments :=
-    list.fold(
-      fun (total, worker) -> total + worker.expired_segments(),
-      0,
-      workers
-    )
-
-  # Published audio follows the stalest variant; the master playlist is static.
-  hls_mirror_last_published_at :=
-    hls_oldest(list.map(fun (worker) -> worker.published_at(), variant_workers))
 end
 
 # Unique names allow long CDN caching without persisted resume state.
@@ -760,9 +750,10 @@ def output_hls_stream(audio_source) =
         hls_main_playlist_name,
         ready=fun () -> hls_variants_published(hls_variant_workers)
       )
+    hls_mirror_workers := [hls_main_worker, ...hls_variant_workers]
     list.iter(
       fun (worker) -> thread.run(fast=false, delay=1.0, every=1.0, worker.run),
-      [hls_main_worker, ...hls_variant_workers]
+      hls_mirror_workers()
     )
     thread.run(
       fast=false,
@@ -771,17 +762,6 @@ def output_hls_stream(audio_source) =
       hls_guard_task(
         "mirror cleanup",
         fun () -> hls_mirror_cleanup_pass(time(), hls_delete_folder)
-      )
-    )
-
-    # Keep health sampling independent of blocked upload workers.
-    thread.run(
-      fast=true,
-      delay=1.0,
-      every=1.0,
-      hls_guard_task(
-        "mirror health",
-        fun () -> hls_mirror_health_tick(hls_main_worker, hls_variant_workers)
       )
     )
   else

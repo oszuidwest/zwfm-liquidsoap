@@ -15,6 +15,7 @@ let HLS_SEGMENTS_OVERHEAD = 5
 
 def mirror_worker(error_code, segments, playlists, published_at) =
   {
+    ...hls_create_playlist_worker("test.m3u8"),
     error = ref(error_code),
     pending = fun () -> {segments = segments, playlists = playlists},
     published_at = ref(published_at),
@@ -31,6 +32,7 @@ assert(starting.mirror.host == "storage.example.test")
 assert(starting.mirror.storage_zone == "test-zone")
 assert(not null.defined(starting.local.update_age_seconds))
 assert(not null.defined(starting.mirror.published_age_seconds))
+assert(starting.mirror.pending_playlists == 0)
 
 # Startup stalls after the grace period.
 hls_started_at := time() - hls_stale_after_seconds - 1.0
@@ -53,16 +55,18 @@ let newest_worker = mirror_worker("", 2, 1, now)
 let current_worker = mirror_worker("", 0, 0, now)
 let unpublished_worker = mirror_worker("", 0, 0, null)
 let stale_worker = mirror_worker("", 0, 0, now - hls_stale_after_seconds - 1.0)
-hls_mirror_health_tick(newest_worker, [oldest_worker])
-assert(hls_mirror_error() == "upload_failed")
-assert(hls_mirror_pending() == {segments = 3, playlists = 1})
-assert(hls_mirror_last_published_at() == oldest_worker.published_at())
+hls_mirror_workers := [newest_worker, current_worker, oldest_worker]
+let failing = hls_health().mirror
+assert(failing.error == "upload_failed")
+assert(failing.pending_segments == 3)
+assert(failing.pending_playlists == 1)
+assert(null.get(failing.published_age_seconds) >= 5.0)
 
-hls_mirror_health_tick(oldest_worker, [unpublished_worker])
-assert(hls_mirror_error() == "upload_failed")
-assert(not null.defined(hls_mirror_last_published_at()))
+hls_mirror_workers := [oldest_worker, current_worker, unpublished_worker]
+assert(hls_health().mirror.error == "upload_failed")
+assert(not null.defined(hls_health().mirror.published_age_seconds))
 
-hls_mirror_health_tick(mirror_worker("", 1, 0, now), [current_worker])
+hls_mirror_workers := [mirror_worker("", 1, 0, now), current_worker]
 
 let healthy = hls_health()
 assert(healthy.status == "ok")
@@ -87,11 +91,23 @@ assert(not string.contains(substring="\"sync_age_seconds\":", encoded))
 assert(string.contains(substring="\"published_age_seconds\":", encoded))
 
 # Freshness follows the stalest variant and excludes the static master playlist.
-hls_mirror_health_tick(current_worker, [stale_worker, current_worker])
+hls_mirror_workers := [current_worker, stale_worker, current_worker]
 assert(hls_health().mirror.status == "degraded")
 assert(hls_health().mirror.error == "stalled")
-hls_mirror_health_tick(unpublished_worker, [current_worker])
+hls_mirror_workers := [stale_worker, current_worker]
 assert(hls_health().mirror.status == "ok")
+
+# An exception in a worker costs only the pending counts.
+def raise_pending() =
+  error.raise(error.invalid, "simulated")
+end
+hls_mirror_workers :=
+  [newest_worker, {...oldest_worker, pending = raise_pending}]
+let raised = hls_health().mirror
+assert(raised.error == "upload_failed")
+assert(null.defined(raised.published_age_seconds))
+assert(raised.pending_segments == 0)
+hls_mirror_workers := [current_worker, current_worker]
 
 # Exceptions do not leave a guarded task, so its thread keeps running.
 let failing_task =
