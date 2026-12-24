@@ -280,16 +280,21 @@ for i = 1441 to 1620 do
 end
 assert(a.drift.moving())
 
-# After 88 s without a match, a pending jump still needs prompt retries.
+# False matches of about 4, -4, -4 and -200 ms never add up to three votes.
+# After 88 s without an accepted match, a pending jump needs prompt retries.
 # At 100 ms per frame the last two checks are 5 s apart, below the 8 s poll.
 live := "studio_a"
-let idle_a = studio({pulses([900, 1010, 1060])})
-let idle_b = studio({pulses([898, 1008, 1058])})
+let idle_a =
+  studio(
+    {pulses([240, 310, 360, 410, 900, 1010, 1060]) + 0.15 * pulses([311, 361])}
+  )
+let idle_b =
+  studio({pulses([240, 310, 360, 408, 898, 1008, 1058]) + 0.15 * pulses([241])})
 align_studio_inputs(idle_a, idle_b, radio)
 for i = 1 to 1100 do
   tick := i
-  observe([900, 1000, 1050, 1100])
-  if i == 1050 then assert(not idle_b.drift.moving()) end
+  observe([300, 350, 400, 450, 900, 1000, 1050, 1100])
+  if i <= 1050 then assert(not idle_b.drift.moving()) end
 
 end
 assert(idle_b.drift.moving())
