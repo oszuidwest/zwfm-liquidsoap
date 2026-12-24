@@ -64,18 +64,19 @@ assert(on_air(held=1, "studio_a", true, true) == "studio_a")
 assert(on_air("studio_b", true, true) == "studio_b")
 assert(on_air("studio_b", true, false) == "none")
 
-# Forcing or releasing the source on air keeps its title.
-assert(on_air("", true, true) == "studio_a")
-let expected_title =
-  "Now playing"
-radio.insert_metadata([("title", expected_title)])
-main.tick()
-def title() =
-  let tags = radio.last_metadata() ?? []
-  tags["title"]
+# Forcing or releasing the source on air keeps its title, also while B is held.
+def keeps_title(~held=-1, name) =
+  def check(forced) =
+    assert(on_air(held=held, forced, true, true) == name)
+    let tags = radio.last_metadata() ?? []
+    assert(tags["title"] == name)
+  end
+  ignore(on_air(held=held, "", true, true))
+  radio.insert_metadata([("title", name)])
+  check("")
+  check(name)
+  check("")
 end
-assert(on_air("studio_a", true, true) == "studio_a")
-assert(title() == expected_title)
-assert(on_air("", true, true) == "studio_a")
-assert(title() == expected_title)
+keeps_title("studio_a")
+keeps_title(held=1, "studio_b")
 exit(0)
