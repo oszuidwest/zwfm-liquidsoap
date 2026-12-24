@@ -6,7 +6,8 @@ name: Docker Security
     branches: [main]
   pull_request:
   schedule:
-    - cron: "0 4 * * 0"
+    # Monday, after the image rebuild (03:00) and the Liquidsoap updater (06:00)
+    - cron: "0 8 * * 1"
   workflow_dispatch:
   workflow_call:
 
