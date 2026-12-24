@@ -267,14 +267,7 @@ def create_studio_input(~id, ~port) =
     changed := clock(corrected.clock).ticks()
     log_event(id, event)
   end
-  def on_connect() =
-    mark("connected")
-
-    # Discard a final partial frame before the next session's audio.
-    let residual = buffer_seconds()
-    if residual <= frame_duration() then ignore(buffered.seek(residual)) end
-  end
-  studio.on_connect(synchronous=true, on_connect)
+  studio.on_connect(synchronous=true, fun () -> mark("connected"))
   studio.on_disconnect(synchronous=true, fun () -> mark("disconnected"))
 
   def update() =
