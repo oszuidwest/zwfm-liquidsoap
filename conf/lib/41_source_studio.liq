@@ -133,7 +133,11 @@ def studio_drift_controller(~target) =
     let (wanted, valid) = destination()
     let next =
       if
-        wanted != current and (live or not valid())
+        wanted == current
+      then
+        current
+      elsif
+        live or not valid()
       then
         destination := (current, {true})
         current
@@ -274,11 +278,15 @@ def create_studio_input(~id, ~port) =
   studio.on_disconnect(synchronous=true, fun () -> mark("disconnected"))
 
   def update() =
-    drift.update(buffer_seconds())
+    let fill = buffer_seconds()
+    drift.update(fill)
 
-    # Allow for any valid standby fill on air, even with no peer.
-    let highest = getter.get(drift.standby()) ? drift.target() : 2.0
-    let excess = buffer_seconds() - highest - 0.25
+    # Allow for any valid standby fill on air, even with no peer. Looking up who
+    # is on air is slow, so do that only for a buffer above its target.
+    let target = drift.target()
+    let highest =
+      (fill - target > 0.25 and getter.get(drift.standby())) ? target : 2.0
+    let excess = fill - highest - 0.25
     if
       excess > 0.0 and buffered.seek(excess) > 0.0
     then

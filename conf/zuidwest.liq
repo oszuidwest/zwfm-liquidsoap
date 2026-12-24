@@ -19,22 +19,8 @@
 %include "lib/80_server.liq"
 %include "lib/90_radio.liq"
 
-# Create the two studio inputs
-let studio_a = create_studio_input(id="studio_a", port=SRT_PORT_PRIMARY)
-let studio_b = create_studio_input(id="studio_b", port=SRT_PORT_SECONDARY)
-
-# Build radio source with fallback chain, force support, and server commands
-let radio =
-  create_radio(
-    standby=studio_b,
-    sources=[
-      ("studio_a", studio_a),
-      ("studio_b", studio_b),
-      ("fallback", emergency_fallback)
-    ]
-  )
-
-align_studio_inputs(studio_a, studio_b, radio)
+# Both studios with the emergency fallback behind them
+let radio = create_studio_radio()
 
 # Start StereoTool for MicroMPX transport (not used in Liquidsoap audio chain).
 # Keep an output attached so the processing branch is continuously consumed.
@@ -46,51 +32,6 @@ then
 end
 
 # Output streams - ZuidWest uses the already processed incoming audio directly
-output_icecast_stream(
-  format=%ffmpeg(
-    format = "mp3",
-    %audio(
-      codec = "libmp3lame",
-      b = "#{ICECAST_BITRATE_MP3}k",
-      ar = 48000,
-      ac = 2
-    )
-  ),
-  description="Hoge Kwaliteit Stream (192kbit MP3)",
-  mount=ICECAST_MOUNT_MP3,
-  audio_source=radio
-)
-
-output_icecast_stream(
-  format=%fdkaac(
-    channels = 2,
-    samplerate = 48000,
-    bitrate = ICECAST_BITRATE_AAC_LOW,
-    afterburner = true,
-    aot = 'mpeg4_aac_lc',
-    transmux = 'adts'
-  ),
-  description="Mobile Stream (96kbit AAC)",
-  mount=ICECAST_MOUNT_AAC_LOW,
-  audio_source=radio
-)
-
-output_icecast_stream(
-  format=%fdkaac(
-    channels = 2,
-    samplerate = 48000,
-    bitrate = ICECAST_BITRATE_AAC_HIGH,
-    afterburner = true,
-    aot = 'mpeg4_aac_lc',
-    transmux = 'adts'
-  ),
-  description="Transport Stream (576kbit AAC)",
-  mount=ICECAST_MOUNT_AAC_HIGH,
-  audio_source=radio
-)
-
-# DAB+ output
+output_public_streams(radio)
 output_dab_stream(radio)
-
-# HLS output
 output_hls_stream(radio)
